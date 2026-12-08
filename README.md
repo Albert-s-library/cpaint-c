@@ -185,6 +185,14 @@ make hh3 SDK_DIR=/path/to/hollyhock-3/sdk
 **已经在线编译好的版本**：<https://github.com/Albert-s-library/cpaint-c>
 （Actions → `build` → 最新一次 run → Artifacts → `cpaint-hh3`）
 
+### 直接下载 `.hh3`（不需要登录）
+
+- Release 页面：<https://github.com/Albert-s-library/cpaint-c/releases>
+- 直链：<https://github.com/Albert-s-library/cpaint-c/releases/download/v1.0.0/cpaint.hh3>
+
+> GitHub Actions 的 Artifact 即使仓库是 public 也要求登录才能下载；Release 附件是公开直链，
+> 发给别人直接点就能下。以后打 `v*` tag 会自动构建并把 `cpaint.hh3` 挂到对应 Release。
+
 ## 在 GitHub 上编译（不用装任何工具链）
 
 仓库里已经带好 `.github/workflows/build-hh3.yml` 和 `tools/build_hh3.sh`，两条路：
