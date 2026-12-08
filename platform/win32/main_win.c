@@ -22,11 +22,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         return 1;
 
     while (!app.quit) {
-        if (app.dirty)
-            app_render(&app);
         if (!plat_poll(&ev))
             break;              /* window closed */
-        app_event(&app, &ev);
+        do {
+            app_event(&app, &ev);
+        } while (!app.quit && plat_poll_nowait(&ev));
+
+        if (app.dirty)
+            app_render(&app);
     }
 
     app_save_config(&app);

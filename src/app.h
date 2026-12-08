@@ -55,6 +55,9 @@ typedef struct {
     char fname[24];
 
     int dirty;
+    int full_dirty;        /* whole screen needs a redraw */
+    int rect_valid;        /* otherwise only this viewport rect changed */
+    int rx0, ry0, rx1, ry1;
     int quit;
     int help;
 
@@ -72,6 +75,10 @@ void app_dispose(cp_app *a);
 void app_event(cp_app *a, const cp_event *ev);
 void app_render(cp_app *a);        /* draw + present */
 void app_render_only(cp_app *a);   /* draw into framebuffer, no present */
+
+void app_mark_full(cp_app *a);
+void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1);
+void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1);
 
 void app_color_open(cp_app *a);
 void app_color_apply(cp_app *a);

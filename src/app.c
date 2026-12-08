@@ -22,6 +22,56 @@ static void set_status(cp_app *a, const char *msg)
     snprintf(a->status, sizeof(a->status), "%s", msg);
 }
 
+void app_mark_full(cp_app *a)
+{
+    a->full_dirty = 1;
+    a->rect_valid = 0;
+    a->dirty = 1;
+}
+
+void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1)
+{
+    if (a->full_dirty) {
+        a->dirty = 1;
+        return;
+    }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SCREEN_W) x1 = SCREEN_W;
+    if (y1 > VIEW_H) y1 = VIEW_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    if (!a->rect_valid) {
+        a->rect_valid = 1;
+        a->rx0 = x0; a->ry0 = y0; a->rx1 = x1; a->ry1 = y1;
+    } else {
+        if (x0 < a->rx0) a->rx0 = x0;
+        if (y0 < a->ry0) a->ry0 = y0;
+        if (x1 > a->rx1) a->rx1 = x1;
+        if (y1 > a->ry1) a->ry1 = y1;
+    }
+    a->dirty = 1;
+}
+
+/* mark the screen area covered by a canvas rectangle */
+void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
+{
+    int z = a->zoom > 0 ? a->zoom : 1;
+    int x0 = cx0 * z - a->pan_x;
+    int y0 = cy0 * z - a->pan_y;
+    int x1 = cx1 * z - a->pan_x;
+    int y1 = cy1 * z - a->pan_y;
+
+    if (x1 <= 0 || y1 <= 0 || x0 >= SCREEN_W || y0 >= VIEW_H)
+        return;
+    /* the status box lives in the top-left corner: redraw everything then */
+    if (x0 < 140 && y0 < 36) {
+        app_mark_full(a);
+        return;
+    }
+    app_mark_rect(a, x0, y0, x1, y1);
+}
+
 static void clamp_pan(cp_app *a)
 {
     int max_x = CP_W * a->zoom - SCREEN_W;
@@ -80,6 +130,7 @@ int app_init(cp_app *a)
     clamp_pan(a);
     set_status(a, "READY");
     a->dirty = 1;
+    a->full_dirty = 1;
     return 0;
 }
 
@@ -570,11 +621,13 @@ static void stroke_stamp(cp_app *a, int cx, int cy)
             a->cov[i] = (uint8_t)nw;
         }
     }
+    app_mark_canvas(a, cx - half, cy - half, cx - half + s, cy - half + s);
 }
 
 static void stroke_begin(cp_app *a, int cx, int cy)
 {
     undo_push(&a->undo, &a->cv);
+    app_mark_full(a);          /* refresh the status line / undo counter once */
     memset(a->cov, 0, (size_t)CP_W * CP_H);
     a->drawing = 1;
     a->stroke_step = 0;
@@ -770,7 +823,13 @@ void app_render_only(cp_app *a)
 
 void app_render(cp_app *a)
 {
-    ui_render(a);
+    if (a->full_dirty || !a->rect_valid)
+        ui_render(a);
+    else
+        ui_render_view_rect(a, a->rx0, a->ry0, a->rx1, a->ry1);
+
     plat_present();
     a->dirty = 0;
+    a->full_dirty = 0;
+    a->rect_valid = 0;
 }

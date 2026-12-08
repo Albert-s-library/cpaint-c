@@ -36,6 +36,12 @@ int plat_poll(cp_event *ev)
     return 0;
 }
 
+int plat_poll_nowait(cp_event *ev)
+{
+    (void)ev;
+    return 0;
+}
+
 void host_reset(void)
 {
     memset(g_fb, 0, sizeof(g_fb));

@@ -118,7 +118,7 @@ int ui_bar_swatch(int x, int y)
 
 /* -------------------------------------------------------------- viewport */
 
-static void render_viewport(cp_app *a, uint16_t *fb)
+static void render_view_rect(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1)
 {
     const cp_layer *bot = &a->cv.l[0];
     const cp_layer *top = &a->cv.l[1];
@@ -126,15 +126,22 @@ static void render_viewport(cp_app *a, uint16_t *fb)
     int z = a->zoom > 0 ? a->zoom : 1;
     int sy, sx;
 
-    for (sy = 0; sy < VIEW_H; sy++) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SCREEN_W) x1 = SCREEN_W;
+    if (y1 > VIEW_H) y1 = VIEW_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    for (sy = y0; sy < y1; sy++) {
         int cy = (sy + a->pan_y) / z;
         uint16_t *row = fb + (size_t)sy * SCREEN_W;
         if (cy < 0 || cy >= CP_H) {
-            for (sx = 0; sx < SCREEN_W; sx++)
+            for (sx = x0; sx < x1; sx++)
                 row[sx] = BG_COLOR;
             continue;
         }
-        for (sx = 0; sx < SCREEN_W; sx++) {
+        for (sx = x0; sx < x1; sx++) {
             int cx = (sx + a->pan_x) / z;
             uint16_t c = BG_COLOR;
             if (cx >= 0 && cx < CP_W) {
@@ -150,19 +157,24 @@ static void render_viewport(cp_app *a, uint16_t *fb)
 
     if (z >= 4) {
         int x, y;
-        for (x = 0; x < SCREEN_W; x++) {
+        for (x = x0; x < x1; x++) {
             if ((x + a->pan_x) % z)
                 continue;
-            for (y = 0; y < VIEW_H; y++)
+            for (y = y0; y < y1; y++)
                 fb[(size_t)y * SCREEN_W + x] = 0xC618;
         }
-        for (y = 0; y < VIEW_H; y++) {
+        for (y = y0; y < y1; y++) {
             if ((y + a->pan_y) % z)
                 continue;
-            for (x = 0; x < SCREEN_W; x++)
+            for (x = x0; x < x1; x++)
                 fb[(size_t)y * SCREEN_W + x] = 0xC618;
         }
     }
+}
+
+void ui_render_view_rect(cp_app *a, int x0, int y0, int x1, int y1)
+{
+    render_view_rect(a, plat_fb(), x0, y0, x1, y1);
 }
 
 /* ------------------------------------------------------------- main bar */
@@ -623,7 +635,7 @@ void ui_render(cp_app *a)
         return;
     }
 
-    render_viewport(a, fb);
+    render_view_rect(a, fb, 0, 0, SCREEN_W, VIEW_H);
     render_bar(a, fb);
     render_status(a, fb);
     if (a->help)

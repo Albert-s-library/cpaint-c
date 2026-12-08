@@ -225,6 +225,29 @@ int plat_poll(cp_event *ev)
     }
 }
 
+int plat_poll_nowait(cp_event *ev)
+{
+    MSG msg;
+
+    if (g_qh != g_qt) {
+        *ev = g_queue[g_qh];
+        g_qh = (g_qh + 1) % QSIZE;
+        return 1;
+    }
+    while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT)
+            return 0;
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+        if (g_qh != g_qt) {
+            *ev = g_queue[g_qh];
+            g_qh = (g_qh + 1) % QSIZE;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void storage_path(char *out, size_t n, const char *name)
 {
     snprintf(out, n, "%s\\%s", g_dir, name);

@@ -49,14 +49,15 @@ static int map_key(uint16_t code)
     }
 }
 
-int plat_poll(cp_event *ev)
+/* wait = 1: block until an event; wait = 0: return 0 if nothing is pending */
+static int poll_one(cp_event *ev, int wait)
 {
     struct Input_Event in;
     static int shift_down;
 
     for (;;) {
         memset(&in, 0, sizeof(in));
-        GetInput(&in, 0xFFFFFFFFu, 0x10u);   /* block until an event arrives */
+        GetInput(&in, wait ? 0xFFFFFFFFu : 0u, 0x10u);
 
         if (in.type == EVENT_KEY) {
             int k;
@@ -96,7 +97,19 @@ int plat_poll(cp_event *ev)
             ev->ch = 0;
             return 1;
         }
+        if (!wait)
+            return 0;
     }
+}
+
+int plat_poll(cp_event *ev)
+{
+    return poll_one(ev, 1);
+}
+
+int plat_poll_nowait(cp_event *ev)
+{
+    return poll_one(ev, 0);
 }
 
 static void storage_path(char *out, size_t n, const char *name)
@@ -107,27 +120,50 @@ static void storage_path(char *out, size_t n, const char *name)
 int plat_read_file(const char *name, void *buf, int maxlen)
 {
     char path[300];
-    int fd, n;
+    int fd, total = 0;
 
     storage_path(path, sizeof(path), name);
     fd = File_Open(path, FILE_OPEN_READ);
     if (fd < 0)
         return -1;
-    n = File_Read(fd, buf, maxlen);
+    while (total < maxlen) {
+        int n = File_Read(fd, (uint8_t *)buf + total, maxlen - total);
+        if (n < 0) {
+            File_Close(fd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        total += n;
+    }
     File_Close(fd);
-    return n;
+    return total;
 }
 
 int plat_write_file(const char *name, const void *buf, int len)
 {
     char path[300];
-    int fd, n;
+    int fd, total = 0;
 
     storage_path(path, sizeof(path), name);
-    fd = File_Open(path, FILE_OPEN_WRITE | FILE_OPEN_CREATE);
+    fd = File_Open(path, FILE_OPEN_WRITE);
+    if (fd < 0) {
+        /* the file does not exist yet (or cannot be opened for writing):
+         * remove a stale one and create it fresh */
+        File_Remove(path);
+        fd = File_Open(path, FILE_OPEN_WRITE | FILE_OPEN_CREATE);
+    }
     if (fd < 0)
         return -1;
-    n = File_Write(fd, buf, len);
+    while (total < len) {
+        int n = File_Write(fd, (const uint8_t *)buf + total, len - total);
+        if (n <= 0) {
+            File_Close(fd);
+            return -1;
+        }
+        total += n;
+    }
+    File_Flush(fd);
     File_Close(fd);
-    return n;
+    return total;
 }

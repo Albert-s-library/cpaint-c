@@ -24,6 +24,7 @@ enum {
 #define CS_BAR_W 288
 
 void ui_render(cp_app *a);
+void ui_render_view_rect(cp_app *a, int x0, int y0, int x1, int y1);
 
 /* bottom bar */
 int  ui_bar_button(int x, int y);   /* BTN_* or -1 */

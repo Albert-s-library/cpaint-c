@@ -5,9 +5,9 @@
 #include "plat.h"
 
 APP_NAME("CPaint-C")
-APP_DESCRIPTION("Pixel painter: 2 layers, undo, zoom, colour memory")
+APP_DESCRIPTION("Pixel painter: 2 layers, undo/redo, zoom, colour memory")
 APP_AUTHOR("classpad workspace")
-APP_VERSION("1.0.0")
+APP_VERSION("1.0.1")
 
 int main(void)
 {
@@ -17,11 +17,19 @@ int main(void)
     if (app_init(&app) != 0)
         return 1;
 
-    while (!app.quit) {
+    for (;;) {
+        /* block for the first event, then drain everything that is already
+         * queued so a burst of touch samples only costs one redraw */
+        if (!plat_poll(&ev))
+            break;
+        do {
+            app_event(&app, &ev);
+        } while (!app.quit && plat_poll_nowait(&ev));
+
         if (app.dirty)
             app_render(&app);
-        if (plat_poll(&ev))
-            app_event(&app, &ev);
+        if (app.quit)
+            break;
     }
 
     app_save_config(&app);   /* remember colours on exit */
