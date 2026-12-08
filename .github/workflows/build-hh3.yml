@@ -1,0 +1,36 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Host build + scenario tests: no calculator, no toolchain needed.
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: make test
+
+  # Cross build: the official image contains the SH4 toolchain and /sdk.
+  hh3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull toolchain image
+        run: docker pull ghcr.io/classpaddev/hollyhock-3:v2.2.2
+      - name: Build cpaint.hh3
+        run: |
+          docker run --rm -v "$PWD":/work -w /work \
+            ghcr.io/classpaddev/hollyhock-3:v2.2.2 make hh3
+      - name: Verify output
+        run: ls -l build/hh3/cpaint.hh3
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpaint-hh3
+          path: build/hh3/cpaint.hh3
+          if-no-files-found: error

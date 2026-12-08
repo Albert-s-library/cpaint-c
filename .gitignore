@@ -1,0 +1,13 @@
+# build outputs
+build/
+tests/out/
+*.o
+*.elf
+*.hh3
+*.exe
+
+# local test artifacts
+*.bmp
+*.cpc
+*.cfg
+!docs/*.png
