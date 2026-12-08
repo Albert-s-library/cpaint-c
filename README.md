@@ -179,6 +179,12 @@ make hh3 SDK_DIR=/path/to/hollyhock-3/sdk
 
 把 `cpaint.hh3` 复制到计算器存储根目录（`\\fls0\\`），在 HollyHock 启动器里运行。
 
+> 注意：HH3 SDK 的头文件是 C++ 的（例如 `sdk/os/file.h` 里有 `#include <cstdint>`），
+> 所以 `make hh3` 用 `g++ -x c++ -std=c++20` 编译这些 `.c` 文件，用 `sh4a_nofpueb-elf-g++` 链接。
+
+**已经在线编译好的版本**：<https://github.com/Albert-s-library/cpaint-c>
+（Actions → `build` → 最新一次 run → Artifacts → `cpaint-hh3`）
+
 ## 在 GitHub 上编译（不用装任何工具链）
 
 仓库里已经带好 `.github/workflows/build-hh3.yml` 和 `tools/build_hh3.sh`，两条路：
