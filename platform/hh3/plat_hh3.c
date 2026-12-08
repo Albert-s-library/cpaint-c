@@ -8,7 +8,9 @@
 
 #include "plat.h"
 
-#define STORAGE "\\\\fls0\\\\"
+/* Fugue paths use single backslashes: "\fls0\file" (see the SDK examples
+ * and CPBoy's DIRECTORY_MAIN "\\fls0\\CPBoy\\"). */
+#define STORAGE "\\fls0\\"
 
 uint16_t *plat_fb(void)
 {
@@ -146,13 +148,7 @@ int plat_write_file(const char *name, const void *buf, int len)
     int fd, total = 0;
 
     storage_path(path, sizeof(path), name);
-    fd = File_Open(path, FILE_OPEN_WRITE);
-    if (fd < 0) {
-        /* the file does not exist yet (or cannot be opened for writing):
-         * remove a stale one and create it fresh */
-        File_Remove(path);
-        fd = File_Open(path, FILE_OPEN_WRITE | FILE_OPEN_CREATE);
-    }
+    fd = File_Open(path, FILE_OPEN_WRITE | FILE_OPEN_CREATE);
     if (fd < 0)
         return -1;
     while (total < len) {
@@ -163,7 +159,6 @@ int plat_write_file(const char *name, const void *buf, int len)
         }
         total += n;
     }
-    File_Flush(fd);
     File_Close(fd);
     return total;
 }

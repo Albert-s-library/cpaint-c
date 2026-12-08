@@ -60,6 +60,8 @@ typedef struct {
     int rx0, ry0, rx1, ry1;
     int quit;
     int help;
+    int toast_on;          /* modal "saved" confirmation */
+    char toast[40];
 
     int drawing;
     int last_cx, last_cy;
@@ -79,6 +81,7 @@ void app_render_only(cp_app *a);   /* draw into framebuffer, no present */
 void app_mark_full(cp_app *a);
 void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1);
 void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1);
+void app_toast(cp_app *a, const char *msg);
 
 void app_color_open(cp_app *a);
 void app_color_apply(cp_app *a);

@@ -53,7 +53,14 @@ void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1)
     a->dirty = 1;
 }
 
-/* mark the screen area covered by a canvas rectangle */
+void app_toast(cp_app *a, const char *msg)
+{
+    snprintf(a->toast, sizeof(a->toast), "%s", msg);
+    a->toast_on = 1;
+    app_mark_full(a);
+}
+
+
 void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
 {
     int z = a->zoom > 0 ? a->zoom : 1;
@@ -446,6 +453,11 @@ void app_file_apply(cp_app *a)
         a->dirty = 1;
         return;
     }
+
+    /* flash writes can take a moment: show progress and push it out first */
+    app_toast(a, a->file_mode == FILE_LOAD ? "LOADING..." : "SAVING...");
+    app_render(a);
+
     switch (a->file_mode) {
     case FILE_SAVE:
         ok = app_save_project(a, a->fname);
@@ -461,10 +473,17 @@ void app_file_apply(cp_app *a)
         break;
     }
     a->screen = SCREEN_MAIN;
-    if (ok == 0)
-        set_status(a, a->file_mode == FILE_LOAD ? "LOADED" : "SAVED");
-    else
+    if (ok == 0) {
+        char msg[40];
+        const char *verb = a->file_mode == FILE_LOAD ? "LOADED"
+                         : (a->file_mode == FILE_BMP ? "BMP SAVED" : "SAVED");
+        snprintf(msg, sizeof(msg), "%s %.18s", verb, a->fname);
+        set_status(a, "OK");
+        app_toast(a, msg);
+    } else {
         set_status(a, "FILE FAIL");
+        app_toast(a, "FILE FAIL");
+    }
     a->dirty = 1;
 }
 
@@ -776,6 +795,16 @@ void app_event(cp_app *a, const cp_event *ev)
 {
     if (!ev)
         return;
+
+    if (a->toast_on) {
+        /* the confirmation box swallows input until the user taps/keys once */
+        if (ev->type == EV_KEY ||
+            (ev->type == EV_TOUCH && ev->dir == KEYDIR_DOWN)) {
+            a->toast_on = 0;
+            app_mark_full(a);
+        }
+        return;
+    }
 
     if (a->screen == SCREEN_COLOR) {
         color_screen_event(a, ev);

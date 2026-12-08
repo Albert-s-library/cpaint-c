@@ -417,6 +417,9 @@ int main(void)
         }
         key(&app, K_EXE);
         CHECK(app.screen == SCREEN_MAIN, "file: OK closes dialog");
+        CHECK(app.toast_on == 1, "file: success toast shown");
+        key(&app, K_1);                        /* consumed by the toast */
+        CHECK(app.toast_on == 0, "file: toast dismissed by a tap/key");
         CHECK(plat_read_file("ABC.CPC", head, sizeof(head)) > 0,
               "file: project written with the typed name");
 
@@ -438,6 +441,9 @@ int main(void)
         }
         key(&app, K_EXE);
         CHECK(app.screen == SCREEN_MAIN, "file: load dialog closed");
+        CHECK(app.toast_on == 1, "file: load toast shown");
+        key(&app, K_1);
+        CHECK(app.toast_on == 0, "file: load toast dismissed");
         CHECK(px(&app, 60, 60) == 0xF800, "file: project loaded back");
 
         /* a .bmp name in LOAD goes through the image importer */
@@ -446,7 +452,9 @@ int main(void)
         canvas_clear(&app.cv, 0, BG_COLOR);
         CHECK(app.cv.active == 0, "file: still on layer 1");
         key(&app, K_EXE);
+        CHECK(app.toast_on == 1, "file: bmp toast shown");
         CHECK(px(&app, 60, 60) == 0xF800, "file: .bmp name imports image");
+        key(&app, K_1);
         app.vis[1] = 1;
     }
 

@@ -7,7 +7,7 @@
 APP_NAME("CPaint-C")
 APP_DESCRIPTION("Pixel painter: 2 layers, undo/redo, zoom, colour memory")
 APP_AUTHOR("classpad workspace")
-APP_VERSION("1.0.1")
+APP_VERSION("1.0.2")
 
 int main(void)
 {

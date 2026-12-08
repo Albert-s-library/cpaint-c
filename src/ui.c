@@ -618,6 +618,18 @@ int ui_file_hit(int x, int y, int *ch)
 
 /* --------------------------------------------------------------- render */
 
+static void render_toast(cp_app *a, uint16_t *fb)
+{
+    int w = 288, h = 72;
+    int x = (SCREEN_W - w) / 2;
+    int y = (VIEW_H - h) / 2;
+
+    ui_fill(fb, x, y, w, h, 0x0000);
+    ui_frame(fb, x, y, w, h, UI_FG);
+    ui_text(fb, x + 12, y + 14, a->toast, UI_FG, 2);
+    ui_text(fb, x + 12, y + 44, "TAP TO CLOSE", UI_DIM, 1);
+}
+
 void ui_render(cp_app *a)
 {
     uint16_t *fb = plat_fb();
@@ -640,4 +652,6 @@ void ui_render(cp_app *a)
     render_status(a, fb);
     if (a->help)
         render_help(a, fb);
+    if (a->toast_on)
+        render_toast(a, fb);
 }

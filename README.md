@@ -88,9 +88,12 @@ RGB 模式三条滑条就是 R / G / B，范围 **0–31**（5 bit/通道，和 
 读工程时会校验魔数和尺寸，尺寸不对或文件缺失直接失败（状态栏显示 `FILE FAIL`），不会写坏画布；
 BMP 导入只接受 24/32 位未压缩位图，尺寸不是 160×240 时按最近邻缩放。
 
-写入实现（设备端）：按块循环 `File_Write`（短写不会中断整个保存）、写完 `File_Flush`；
-打开失败时先 `File_Remove` 旧文件再 `FILE_OPEN_CREATE`，覆盖保存更稳。
+写入实现（设备端）：路径是 `\fls0\<name>`（**单反斜杠**，和 SDK 示例、CPBoy 的 `"\\fls0\\CPBoy\\"` 一致），
+每次操作只 `File_Open` 一次、失败立即 `File_Close`，写入按块循环（短写不会中断整个保存），结束才 `File_Close`。
 读取同样按块循环，短读不会误判成 `LOAD FAIL`。
+
+保存/读取完成会弹一个**确认框**（`SAVED xxx.cpc` / `LOADED xxx.cpc` / `FILE FAIL`），点一下关闭；
+写盘前先显示 `SAVING...`，避免大文件写 flash 时看起来像卡死。
 
 
 ## 透明度 / Flow 是怎么实现的（和 CPaint 的区别）
