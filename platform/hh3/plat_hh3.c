@@ -6,7 +6,6 @@
 #include <sdk/os/lcd.h>
 #include <sdk/os/input.h>
 #include <sdk/os/file.h>
-#include <sdk/os/misc.h>
 
 #include "plat.h"
 
@@ -38,8 +37,15 @@ void plat_present(void)
 
 void plat_sleep(int ms)
 {
-    if (ms > 0)
-        ETMU_Sleep((unsigned)ms);
+    /* The SDK shipped in the toolchain image does not declare ETMU_Sleep, so
+     * the key auto-repeat delay is a short calibrated spin instead.  It only
+     * runs while a key is actually held down. */
+    volatile unsigned n;
+    if (ms <= 0)
+        return;
+    n = (unsigned)ms * 12000u;
+    while (n > 0)
+        n--;
 }
 
 int plat_any_key_down(void)
