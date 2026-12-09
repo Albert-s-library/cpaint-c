@@ -19,6 +19,7 @@
 
 static uint16_t g_fb[SCREEN_W * SCREEN_H];
 static char g_dir[260] = "host_out";
+static int g_px0, g_py0, g_px1, g_py1;   /* rect of the last present */
 
 struct plat_file {
     FILE *fp;
@@ -37,7 +38,28 @@ uint16_t *plat_fb(void)
 
 void plat_present(void)
 {
-    /* nothing to do on the host */
+    g_px0 = 0;
+    g_py0 = 0;
+    g_px1 = SCREEN_W;
+    g_py1 = SCREEN_H;
+}
+
+void plat_present_rect(int x0, int y0, int x1, int y1)
+{
+    g_px0 = x0;
+    g_py0 = y0;
+    g_px1 = x1;
+    g_py1 = y1;
+}
+
+/* what the last present covered: lets the tests prove that a stroke only
+ * pushes a small rectangle */
+void host_last_present(int *x0, int *y0, int *x1, int *y1)
+{
+    if (x0) *x0 = g_px0;
+    if (y0) *y0 = g_py0;
+    if (x1) *x1 = g_px1;
+    if (y1) *y1 = g_py1;
 }
 
 void plat_sleep(int ms)

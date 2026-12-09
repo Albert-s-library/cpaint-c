@@ -41,7 +41,7 @@ void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1)
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > SCREEN_W) x1 = SCREEN_W;
-    if (y1 > VIEW_H) y1 = VIEW_H;
+    if (y1 > SCREEN_H) y1 = SCREEN_H;
     if (x0 >= x1 || y0 >= y1)
         return;
     if (!a->rect_valid) {
@@ -96,9 +96,8 @@ void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
 
     comp_mark(a, cx0, cy0, cx1, cy1);
 
-    /* overlays (menu panel, selection bar) and the status box are drawn on
-     * top of the canvas: redrawing all of it is cheaper than juggling */
-    if (a->menu_open || a->sel_state != SEL_NONE) {
+    /* a marquee floats over the canvas without its own backing store */
+    if (a->sel_state != SEL_NONE) {
         app_mark_full(a);
         return;
     }
@@ -109,9 +108,17 @@ void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
     y1 = cy1 * z - a->pan_y;
     if (x1 <= 0 || y1 <= 0 || x0 >= SCREEN_W || y0 >= VIEW_H)
         return;
-    if (x0 < UI_BOX_W && y0 < UI_BOX_H) {   /* the MENU box lives up there */
-        app_mark_full(a);
-        return;
+
+    /* while the layer panel is open only the free strip is visible */
+    if (a->menu_open) {
+        if (a->menu_side == 0) {
+            if (x0 < MENU_W)
+                x0 = MENU_W;
+        } else if (x1 > SCREEN_W - MENU_W) {
+            x1 = SCREEN_W - MENU_W;
+        }
+        if (x0 >= x1)
+            return;
     }
     app_mark_rect(a, x0, y0, x1, y1);
 }
@@ -730,7 +737,7 @@ void app_tool_select(cp_app *a, int tool)
         a->sel_drag = 0;
     }
     set_status(a, NAMES[tool]);
-    app_mark_full(a);
+    app_mark_rect(a, 0, VIEW_H, SCREEN_W, SCREEN_H);
 }
 
 /* ------------------------------------------------------------- strokes */
@@ -889,7 +896,6 @@ void app_pump(cp_app *a, int budget)
         a->stroke_ended = 0;
         a->drawing = 0;
         a->have_mid = 0;
-        app_mark_rect(a, 0, 0, UI_BOX_W, UI_BOX_H);
     }
 }
 
@@ -917,7 +923,6 @@ static void stroke_begin(cp_app *a, int cx, int cy)
     a->lb_x = cx;
     a->lb_y = cy;
     stroke_put(a, cx, cy);
-    app_mark_rect(a, 0, 0, UI_BOX_W, UI_BOX_H);
 }
 
 /* ------------------------------------------------------------ selection */
@@ -1334,7 +1339,7 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
             if (slot >= 0) {
                 palette_select(&a->pal, slot);
                 set_status(a, "COLOR");
-                app_mark_full(a);
+                app_mark_rect(a, 0, VIEW_H, SCREEN_W, SCREEN_H);
                 return;
             }
             if (btn < 0)
@@ -1479,7 +1484,6 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
                 }
             }
             set_status(a, "PICK EMPTY");
-            app_mark_full(a);
         }
         return;
     }
@@ -1495,7 +1499,6 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
             i = (size_t)cy * CP_W + cx;
             if (L->a[i] == al && (al == 0 || L->col[i] == c->col)) {
                 set_status(a, "FILL SAME");     /* nothing to do */
-                app_mark_full(a);
                 return;
             }
             undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
@@ -1588,6 +1591,43 @@ void app_render_only(cp_app *a)
     ui_render(a);
 }
 
+static void rect_union(int *x0, int *y0, int *x1, int *y1,
+                       int bx0, int by0, int bx1, int by1)
+{
+    if (*x1 <= bx0 || *x0 >= bx1 || *y1 <= by0 || *y0 >= by1)
+        return;
+    if (bx0 < *x0) *x0 = bx0;
+    if (by0 < *y0) *y0 = by0;
+    if (bx1 > *x1) *x1 = bx1;
+    if (by1 > *y1) *y1 = by1;
+}
+
+/* Some things are always drawn as a whole (the crosshair, the MENU box, the
+ * button bar): grow the damage rectangle so the pushed window covers them. */
+static void expand_rect(cp_app *a, int *x0, int *y0, int *x1, int *y1)
+{
+    if (a->ptr_on) {
+        int sx, sy;
+        ui_canvas_to_screen(a, a->ptr_x, a->ptr_y, &sx, &sy);
+        sx += a->zoom / 2;
+        sy += a->zoom / 2;
+        rect_union(x0, y0, x1, y1, sx - 9, sy - 9, sx + 10, sy + 10);
+    }
+    if (!a->menu_open)
+        rect_union(x0, y0, x1, y1, 1, 1, UI_BOX_W + 2, UI_BOX_H + 2);
+    if (*y1 > VIEW_H) {          /* the toolbar is redrawn as one strip */
+        *x0 = 0;
+        *x1 = SCREEN_W;
+        if (*y0 > VIEW_H)
+            *y0 = VIEW_H;
+        *y1 = SCREEN_H;
+    }
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+    if (*x1 > SCREEN_W) *x1 = SCREEN_W;
+    if (*y1 > SCREEN_H) *y1 = SCREEN_H;
+}
+
 void app_render(cp_app *a)
 {
     if (a->comp_dirty) {
@@ -1597,12 +1637,15 @@ void app_render(cp_app *a)
     if (a->maps_dirty)
         update_maps(a);
 
-    if (a->full_dirty || !a->rect_valid)
+    if (a->full_dirty || !a->rect_valid) {
         ui_render(a);
-    else
-        ui_render_rect(a, a->rx0, a->ry0, a->rx1, a->ry1);
-
-    plat_present();
+        plat_present();
+    } else {
+        int x0 = a->rx0, y0 = a->ry0, x1 = a->rx1, y1 = a->ry1;
+        expand_rect(a, &x0, &y0, &x1, &y1);
+        ui_render_rect(a, x0, y0, x1, y1);
+        plat_present_rect(x0, y0, x1, y1);
+    }
     a->dirty = 0;
     a->full_dirty = 0;
     a->rect_valid = 0;

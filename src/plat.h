@@ -4,7 +4,8 @@
 #include "cp.h"
 
 uint16_t *plat_fb(void);
-void plat_present(void);
+void plat_present(void);                                   /* whole screen   */
+void plat_present_rect(int x0, int y0, int x1, int y1);    /* [x0,x1)x[y0,y1) */
 int  plat_poll(cp_event *ev);           /* blocks until an event        */
 int  plat_poll_nowait(cp_event *ev);    /* 0 when nothing is pending    */
 void plat_sleep(int ms);                /* used by the key auto-repeat  */

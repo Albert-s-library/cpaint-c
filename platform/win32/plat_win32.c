@@ -72,6 +72,21 @@ static void convert_frame(void)
     }
 }
 
+static void convert_rect(int x0, int y0, int x1, int y1)
+{
+    int x, y;
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * SCREEN_W;
+        for (x = x0; x < x1; x++) {
+            uint16_t c = g_fb[row + x];
+            uint8_t r = (uint8_t)(((c >> 11) & 0x1F) << 3);
+            uint8_t g = (uint8_t)(((c >> 5) & 0x3F) << 2);
+            uint8_t b = (uint8_t)((c & 0x1F) << 3);
+            g_rgb[row + x] = (uint32_t)b | ((uint32_t)g << 8) | ((uint32_t)r << 16);
+        }
+    }
+}
+
 static void paint(HDC hdc)
 {
     BITMAPINFO bmi;
@@ -92,9 +107,34 @@ static void paint(HDC hdc)
 
 void plat_present(void)
 {
+    RECT r;
     convert_frame();
     if (g_hwnd) {
-        InvalidateRect(g_hwnd, NULL, FALSE);
+        r.left = 0;
+        r.top = 0;
+        r.right = SCREEN_W * g_scale;
+        r.bottom = SCREEN_H * g_scale;
+        InvalidateRect(g_hwnd, &r, FALSE);
+        UpdateWindow(g_hwnd);
+    }
+}
+
+void plat_present_rect(int x0, int y0, int x1, int y1)
+{
+    RECT r;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SCREEN_W) x1 = SCREEN_W;
+    if (y1 > SCREEN_H) y1 = SCREEN_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    convert_rect(x0, y0, x1, y1);
+    if (g_hwnd) {
+        r.left = x0 * g_scale;
+        r.top = y0 * g_scale;
+        r.right = x1 * g_scale;
+        r.bottom = y1 * g_scale;
+        InvalidateRect(g_hwnd, &r, FALSE);
         UpdateWindow(g_hwnd);
     }
 }

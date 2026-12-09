@@ -32,6 +32,28 @@ uint16_t *plat_fb(void)
 
 void plat_present(void)
 {
+    LCD_SetDrawingBounds(0, SCREEN_W - 1, 0, SCREEN_H - 1);
+    LCD_Refresh();
+}
+
+/* Push only the damaged rectangle: the SPI transfer of 320x528 pixels is by
+ * far the most expensive thing in a frame (338 KB), while a brush stamp only
+ * needs a few KB.  LCD_SetDrawingBounds() sets the next update window. */
+void plat_present_rect(int x0, int y0, int x1, int y1)
+{
+    unsigned xe, ye;
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SCREEN_W) x1 = SCREEN_W;
+    if (y1 > SCREEN_H) y1 = SCREEN_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    /* pass the exclusive end so the window is right whether the controller
+     * treats the bounds as inclusive or exclusive */
+    xe = (unsigned)(x1 < SCREEN_W - 1 ? x1 : SCREEN_W - 1);
+    ye = (unsigned)(y1 < SCREEN_H - 1 ? y1 : SCREEN_H - 1);
+    LCD_SetDrawingBounds((unsigned)x0, xe, (unsigned)y0, ye);
     LCD_Refresh();
 }
 

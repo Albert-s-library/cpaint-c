@@ -867,6 +867,56 @@ int main(void)
         app_tool_select(&app, TOOL_PENCIL);
     }
 
+    /* 24 - a brush stroke only repaints and pushes its own rectangle */
+    {
+        int px0, py0, px1, py1;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        app.menu_open = 0;
+        app.sel_state = SEL_NONE;
+        app.zoom = 2;
+        app.pan_x = 0;
+        app.pan_y = 0;
+        app.maps_dirty = 1;
+        app_tool_select(&app, TOOL_PENCIL);
+        app.size = 3;
+        app.pal.cur = 0;
+        app.opacity = 100;
+        app.flow = 100;
+        app_invalidate_all(&app);
+        app_render(&app);              /* settle everything, full present */
+        app.dirty = 0;
+        app.full_dirty = 0;
+        app.rect_valid = 0;
+
+        touch(&app, KEYDIR_DOWN, 200, 200);
+        touch(&app, KEYDIR_HELD, 210, 210);
+        touch(&app, KEYDIR_UP, 210, 210);
+        pump(&app);
+        app_render(&app);
+        host_last_present(&px0, &py0, &px1, &py1);
+        CHECK(px1 - px0 < 80 && py1 - py0 < 80,
+              "present: a stamp pushes a small rectangle");
+        CHECK(px0 > 100 && py0 > 100,
+              "present: the rectangle is where the stroke is");
+        CHECK(px1 - px0 > 0 && py1 - py0 > 0, "present: rectangle not empty");
+
+        /* the toolbar is its own strip, no full screen redraw */
+        app_tool_select(&app, TOOL_ERASER);
+        app_render(&app);
+        host_last_present(&px0, &py0, &px1, &py1);
+        CHECK(py0 >= VIEW_H && py0 < SCREEN_H, "present: tool change is bar only");
+        CHECK(px1 - px0 == SCREEN_W, "present: the bar strip is pushed whole");
+
+        /* a full redraw still covers everything */
+        app_invalidate_all(&app);
+        app_render(&app);
+        host_last_present(&px0, &py0, &px1, &py1);
+        CHECK(px0 == 0 && py0 == 0 && px1 == SCREEN_W && py1 == SCREEN_H,
+              "present: full redraw pushes the whole screen");
+        app_tool_select(&app, TOOL_PENCIL);
+    }
+
     app_dispose(&app);
 
     printf("\n%d checks, %d failures\n", checks, failures);

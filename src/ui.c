@@ -467,7 +467,7 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
     char l1[24], l2[32];
 
     cp_fmt(l1, sizeof(l1), "MENU L%d", a->cv.active + 1);
-    cp_fmt(l2, sizeof(l2), "%dX U%d A%d%s", a->zoom, a->undo.n, a->opacity,
+    cp_fmt(l2, sizeof(l2), "%dX %dP A%d%s", a->zoom, a->size, a->opacity,
              a->vis[a->cv.active] ? "" : " HID");
     ui_fill(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
     ui_frame(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_FG);
@@ -909,12 +909,17 @@ static void draw_toast(cp_app *a, uint16_t *fb)
 void ui_render_rect(cp_app *a, int x0, int y0, int x1, int y1)
 {
     uint16_t *fb = plat_fb();
+    int vy1 = y1 < VIEW_H ? y1 : VIEW_H;
 
-    draw_view_rect(a, fb, x0, y0, x1, y1);
-    draw_ptr(a, fb, x0, y0, x1, y1);
-    draw_sel_marker(a, fb, x0, y0, x1, y1);
-    if (x0 < UI_BOX_W + 2 && y0 < UI_BOX_H + 2)
-        draw_menu_box(a, fb);
+    if (x0 < x1 && y0 < vy1) {
+        draw_view_rect(a, fb, x0, y0, x1, vy1);
+        draw_ptr(a, fb, x0, y0, x1, vy1);
+        draw_sel_marker(a, fb, x0, y0, x1, vy1);
+        if (!a->menu_open && x0 < UI_BOX_W + 2 && y0 < UI_BOX_H + 2)
+            draw_menu_box(a, fb);
+    }
+    if (y1 > VIEW_H && y0 < SCREEN_H)
+        draw_bar(a, fb);                 /* the strip is cheap and uniform */
 }
 
 void ui_render(cp_app *a)
