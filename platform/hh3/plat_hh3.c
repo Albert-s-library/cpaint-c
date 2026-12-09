@@ -44,8 +44,10 @@ void plat_sleep(int ms)
     if (ms <= 0)
         return;
     n = (unsigned)ms * 12000u;
-    while (n > 0)
-        n--;
+    while (n > 0) {
+        unsigned v = n;
+        n = v - 1;
+    }
 }
 
 int plat_any_key_down(void)

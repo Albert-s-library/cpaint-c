@@ -11,3 +11,8 @@ tests/out/
 *.cpc
 *.cfg
 !docs/*.png
+
+# scratch
+.ghcache/
+.gitcfg-tmp
+.cache/
