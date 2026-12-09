@@ -11,7 +11,7 @@ if ($gcc) { $gcc = $gcc.Source } else { $gcc = "C:\mingw64\bin\gcc.exe" }
 New-Item -ItemType Directory -Force "$here\build" | Out-Null
 
 $srcs = @(
-    "src/core.c", "src/ui.c", "src/app.c", "src/fileio.c", "src/color.c",
+    "src/core.c", "src/ui.c", "src/app.c", "src/fileio.c", "src/color.c", "src/sfmt.c",
     "platform/win32/plat_win32.c", "platform/win32/main_win.c"
 ) | ForEach-Object { Join-Path $here $_ }
 

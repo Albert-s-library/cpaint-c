@@ -5,6 +5,7 @@
 #include <ctype.h>
 
 #include "app.h"
+#include "sfmt.h"
 #include "color.h"
 #include "fileio.h"
 #include "ui.h"
@@ -19,7 +20,7 @@ static int clamp_int(int v, int lo, int hi)
 
 static void set_status(cp_app *a, const char *msg)
 {
-    snprintf(a->status, sizeof(a->status), "%s", msg);
+    cp_fmt(a->status, sizeof(a->status), "%s", msg);
 }
 
 /* ---------------------------------------------------------------- dirty */
@@ -83,7 +84,7 @@ void app_invalidate_all(cp_app *a)
 
 void app_toast(cp_app *a, const char *msg)
 {
-    snprintf(a->toast, sizeof(a->toast), "%s", msg);
+    cp_fmt(a->toast, sizeof(a->toast), "%s", msg);
     a->toast_on = 1;
     app_mark_full(a);
 }
@@ -644,7 +645,7 @@ void app_file_apply(cp_app *a)
         char msg[40];
         verb = (a->file_mode == FILE_LOAD) ? "LOADED"
              : (a->file_mode == FILE_BMP ? "BMP SAVED" : "SAVED");
-        snprintf(msg, sizeof(msg), "%s %.16s", verb, a->fname);
+        cp_fmt(msg, sizeof(msg), "%s %.16s", verb, a->fname);
         set_status(a, "OK");
         app_toast(a, msg);
     } else {

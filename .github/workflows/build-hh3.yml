@@ -30,7 +30,23 @@ jobs:
           docker run --rm -v "$PWD":/work -w /work \
             ghcr.io/classpaddev/hollyhock-3:v2.2.2 make hh3
       - name: Verify output
-        run: ls -l build/hh3/cpaint.hh3
+        run: |
+          ls -l build/hh3/cpaint.hh3
+          python3 - <<'PY'
+          import struct
+          d = open('build/hh3/cpaint.hh3', 'rb').read()
+          phoff = struct.unpack_from('>I', d, 0x1c)[0]
+          phentsize, phnum = struct.unpack_from('>HH', d, 0x2a)
+          total = 0
+          for i in range(phnum):
+              p = struct.unpack_from('>IIIIIIII', d, phoff + i * phentsize)
+              if p[0] == 1:
+                  total += p[4]
+          print('file size  : %6d bytes' % len(d))
+          print('loadable   : %6d bytes   (programme area is 65536)' % total)
+          if total > 65536:
+              print('::warning::loadable size exceeds the 64 KB programme area')
+          PY
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

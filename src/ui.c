@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "ui.h"
+#include "sfmt.h"
 #include "color.h"
 #include "font_data.h"
 
@@ -465,8 +466,8 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
 {
     char l1[24], l2[32];
 
-    snprintf(l1, sizeof(l1), "MENU L%d", a->cv.active + 1);
-    snprintf(l2, sizeof(l2), "%dX U%d A%d%s", a->zoom, a->undo.n, a->opacity,
+    cp_fmt(l1, sizeof(l1), "MENU L%d", a->cv.active + 1);
+    cp_fmt(l2, sizeof(l2), "%dX U%d A%d%s", a->zoom, a->undo.n, a->opacity,
              a->vis[a->cv.active] ? "" : " HID");
     ui_fill(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
     ui_frame(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_FG);
@@ -520,7 +521,7 @@ static void draw_menu_panel(cp_app *a, uint16_t *fb)
     ui_text(fb, mx + MENU_W / 2 - 20, 6, "MENU", UI_ACC, 2);
     panel_button(fb, mx + MENU_W - MP_CLOSE_W - 2, 2, MP_CLOSE_W, 20, "X", UI_ACC, UI_FG);
 
-    snprintf(buf, sizeof(buf), "L%d %s %dX %dPX", a->cv.active + 1,
+    cp_fmt(buf, sizeof(buf), "L%d %s %dX %dPX", a->cv.active + 1,
              a->vis[a->cv.active] ? "ON" : "OFF", a->zoom, a->size);
     ui_text(fb, mx + 6, MP_STAT_Y, buf, UI_DIM, 1);
 
@@ -530,7 +531,7 @@ static void draw_menu_panel(cp_app *a, uint16_t *fb)
     for (i = 0; i < CP_LAYERS; i++) {
         int y = (i == 0) ? MP_L1_Y : MP_L2_Y;
         char lbl[8];
-        snprintf(lbl, sizeof(lbl), "L%d", i + 1);
+        cp_fmt(lbl, sizeof(lbl), "L%d", i + 1);
         panel_button(fb, mx + MP_BTN_X0, y, MP_BTN_W, MP_BTN_H, lbl,
                      a->cv.active == i ? 0x39E7 : 0x2104,
                      a->cv.active == i ? UI_FG : UI_DIM);
@@ -671,11 +672,11 @@ static void ui_render_color(cp_app *a)
     if (a->ce.a) {
         ui_fill(fb, 8, CS_PREV_Y, CS_PREV_S, CS_PREV_S, cur);
         ui_frame(fb, 7, CS_PREV_Y - 1, CS_PREV_S + 2, CS_PREV_S + 2, UI_FG);
-        snprintf(text, sizeof(text), "R %d", a->ce.r);
+        cp_fmt(text, sizeof(text), "R %d", a->ce.r);
         ui_text(fb, 90, CS_PREV_Y + 6, text, UI_FG, 2);
-        snprintf(text, sizeof(text), "G %d", a->ce.g);
+        cp_fmt(text, sizeof(text), "G %d", a->ce.g);
         ui_text(fb, 90, CS_PREV_Y + 26, text, UI_FG, 2);
-        snprintf(text, sizeof(text), "B %d", a->ce.b);
+        cp_fmt(text, sizeof(text), "B %d", a->ce.b);
         ui_text(fb, 90, CS_PREV_Y + 46, text, UI_FG, 2);
         ui_text(fb, 90, CS_PREV_Y + 66, a->ce.mode == 0 ? "HSV" : "0-31", UI_DIM, 1);
     } else {
@@ -753,7 +754,7 @@ static void ui_render_brush(cp_app *a)
 
         slider_value_range(i, &lo, &hi);
         ui_text(fb, 8, y, NAMES[i], a->br_sel == i ? UI_ACC : UI_FG, 2);
-        snprintf(buf, sizeof(buf), "%d", val);
+        cp_fmt(buf, sizeof(buf), "%d", val);
         ui_text(fb, 270, y, buf, UI_FG, 2);
 
         ui_fill(fb, 8, y + 18, 304, BS_TRACK_H, UI_BG);

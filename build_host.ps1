@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force "$here\build" | Out-Null
 New-Item -ItemType Directory -Force "$here\tests\out" | Out-Null
 
 $srcs = @(
-    "src/core.c", "src/ui.c", "src/app.c", "src/fileio.c", "src/color.c",
+    "src/core.c", "src/ui.c", "src/app.c", "src/fileio.c", "src/color.c", "src/sfmt.c",
     "platform/host/plat_host.c", "tests/test_main.c"
 ) | ForEach-Object { Join-Path $here $_ }
 

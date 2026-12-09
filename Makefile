@@ -10,7 +10,7 @@ HOST_CC ?= gcc
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra
 INC      = -Isrc -Iplatform -Iplatform/host
 
-CORE_SRC = src/core.c src/ui.c src/app.c src/fileio.c src/color.c
+CORE_SRC = src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c
 HOST_SRC = $(CORE_SRC) platform/host/plat_host.c tests/test_main.c
 HH3_SRC  = $(CORE_SRC) platform/hh3/plat_hh3.c platform/hh3/main.c
 WIN_SRC  = $(CORE_SRC) platform/win32/plat_win32.c platform/win32/main_win.c
@@ -19,7 +19,8 @@ APP      = cpaint
 SH4_CC   = sh4a_nofpueb-elf-g++
 SH4_LD   = sh4a_nofpueb-elf-g++
 SH4_STRIP= sh4a_nofpueb-elf-strip
-SH4_FLAGS= -ffunction-sections -fdata-sections -O2 -gdwarf-5
+SH4_FLAGS= -ffunction-sections -fdata-sections -Os -fno-exceptions -fno-rtti \
+           -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics
 SH4_CXX  = -x c++ -std=c++20
 
 # the official toolchain image has the SDK at /sdk
