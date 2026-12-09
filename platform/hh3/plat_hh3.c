@@ -167,6 +167,33 @@ static void storage_path(char *out, size_t n, const char *name)
 
 /* ------------------------------------------------------------- read files */
 
+/* Cross-check the memory mapped view against the file system before trusting
+ * it: a fragmented file (or an OS that only hands out a window) would give us
+ * wrong bytes in the middle of a photo.  Three probes are enough to catch it,
+ * and a normal seek+read is the fallback. */
+static int map_matches(int fd, const uint8_t *map, int size)
+{
+    static const int frac[3] = { 0, 50, 100 };
+    uint8_t tmp[32];
+    int i;
+
+    if (!map || size <= 0)
+        return 0;
+    for (i = 0; i < 3; i++) {
+        int off = (int)((long)size * frac[i] / 100);
+        int n = size - off < 32 ? size - off : 32;
+        if (n <= 0)
+            continue;
+        if (File_Lseek(fd, off, FILE_SEEK_SET) < 0)
+            return 0;
+        if (File_Read(fd, tmp, n) != n)
+            return 0;
+        if (memcmp(tmp, map + off, (size_t)n) != 0)
+            return 0;
+    }
+    return 1;
+}
+
 plat_file *plat_open(const char *name)
 {
     char path[300];
@@ -198,7 +225,8 @@ plat_file *plat_open(const char *name)
     if (f->size > 0) {
         const void *addr = NULL;
         /* memory map the file: no RAM copy, no size limit (LazyFile style) */
-        if (File_GetAddr(fd, 0, &addr) == FILE_OK && addr)
+        if (File_GetAddr(fd, 0, &addr) == FILE_OK && addr &&
+            map_matches(fd, (const uint8_t *)addr, f->size))
             f->map = (const uint8_t *)addr;
     }
     return f;
