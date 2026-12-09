@@ -12,20 +12,20 @@
 #define VIEW_H (SCREEN_H - BAR_H)
 
 #define CP_LAYERS 2
-#define CP_PAL 8            /* fixed palette entries */
-#define CP_RECENT 8         /* remembered colours */
-
+#define CP_SLOTS 16         /* bottom colour slots */
+#define PAL_FIXED 3         /* slot 0 = black, 1 = white, 2 = transparent */
 #define UNDO_MAX_STEPS 8
-#define BRUSH_COUNT 4
 
 #define BG_COLOR 0xFFFFu    /* paper white, RGB565 */
+#define ALPHA_OPAQUE 255
 
-/* tools */
+/* tools (also the 1..6 key order) */
 enum {
     TOOL_PENCIL = 0,
     TOOL_ERASER,
     TOOL_FILL,
     TOOL_PICK,
+    TOOL_SELECT,
     TOOL_PAN,
     TOOL_COUNT
 };
@@ -37,9 +37,13 @@ enum { KEYDIR_DOWN = 1, KEYDIR_UP = 2, KEYDIR_HELD = 3 };
 enum {
     K_UP = 0, K_DOWN, K_LEFT, K_RIGHT,
     K_EXE, K_ADD, K_SUB,
-    K_Z, K_X, K_Y,
+    K_EQUALS,       /* '='  : switch active layer          */
+    K_Z,            /* 'z'  : undo                         */
+    K_X,            /* 'x'  : show/hide the active layer   */
+    K_CARET,        /* '^'  : redo                         */
+    K_REDO,         /* PC helper key (R)                   */
     K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9, K_0,
-    K_BACK, K_CLEAR, K_REDO, K_CHAR, K_OTHER
+    K_BACK, K_CLEAR, K_CHAR, K_OTHER
 };
 
 typedef struct {
@@ -47,7 +51,7 @@ typedef struct {
     int key;    /* K_* when type == EV_KEY */
     int dir;    /* KEYDIR_* */
     int x, y;   /* touch position, screen pixels */
-    int ch;     /* printable character for the file dialog (0 = none) */
+    int ch;     /* printable character fora text field (0 = none) */
 } cp_event;
 
 /* RGB888 -> RGB565 */

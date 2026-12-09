@@ -20,6 +20,16 @@
 static uint16_t g_fb[SCREEN_W * SCREEN_H];
 static char g_dir[260] = "host_out";
 
+struct plat_file {
+    FILE *fp;
+    long size;
+};
+
+struct plat_wfile {
+    FILE *fp;
+    int failed;
+};
+
 uint16_t *plat_fb(void)
 {
     return g_fb;
@@ -28,6 +38,16 @@ uint16_t *plat_fb(void)
 void plat_present(void)
 {
     /* nothing to do on the host */
+}
+
+void plat_sleep(int ms)
+{
+    (void)ms;
+}
+
+int plat_any_key_down(void)
+{
+    return 0;
 }
 
 int plat_poll(cp_event *ev)
@@ -53,8 +73,6 @@ void host_set_dir(const char *dir)
     HOST_MKDIR(g_dir);
 }
 
-void host_remove(const char *name);
-
 static void full_path(char *out, size_t n, const char *name)
 {
     snprintf(out, n, "%s/%s", g_dir, name);
@@ -67,32 +85,130 @@ void host_remove(const char *name)
     remove(path);
 }
 
-int plat_read_file(const char *name, void *buf, int maxlen)
+/* -------------------------------------------------------------- files */
+
+plat_file *plat_open(const char *name)
 {
     char path[320];
-    FILE *f;
-    size_t n;
+    plat_file *f;
+    FILE *fp;
+
     full_path(path, sizeof(path), name);
-    f = fopen(path, "rb");
+    fp = fopen(path, "rb");
+    if (!fp)
+        return NULL;
+    f = (plat_file *)malloc(sizeof(*f));
+    if (!f) {
+        fclose(fp);
+        return NULL;
+    }
+    f->fp = fp;
+    fseek(fp, 0, SEEK_END);
+    f->size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    return f;
+}
+
+void plat_close(plat_file *f)
+{
+    if (!f)
+        return;
+    fclose(f->fp);
+    free(f);
+}
+
+int plat_size(plat_file *f)
+{
+    return f ? (int)f->size : -1;
+}
+
+const uint8_t *plat_map(plat_file *f)
+{
+    (void)f;
+    return NULL;
+}
+
+int plat_read_at(plat_file *f, int off, void *buf, int len)
+{
+    if (!f || off < 0 || len < 0 || (long)off + len > f->size)
+        return -1;
+    if (fseek(f->fp, (long)off, SEEK_SET) != 0)
+        return -1;
+    if (len == 0)
+        return 0;
+    if ((int)fread(buf, 1, (size_t)len, f->fp) != len)
+        return -1;
+    return len;
+}
+
+plat_wfile *plat_wopen(const char *name)
+{
+    char path[320];
+    plat_wfile *f;
+    FILE *fp;
+
+    full_path(path, sizeof(path), name);
+    fp = fopen(path, "wb");
+    if (!fp)
+        return NULL;
+    f = (plat_wfile *)malloc(sizeof(*f));
+    if (!f) {
+        fclose(fp);
+        return NULL;
+    }
+    f->fp = fp;
+    f->failed = 0;
+    return f;
+}
+
+int plat_write(plat_wfile *f, const void *buf, int len)
+{
+    if (!f || f->failed)
+        return -1;
+    if (len > 0 && (int)fwrite(buf, 1, (size_t)len, f->fp) != len) {
+        f->failed = 1;
+        return -1;
+    }
+    return len;
+}
+
+int plat_wclose(plat_wfile *f)
+{
+    int ok;
     if (!f)
         return -1;
-    n = fread(buf, 1, (size_t)maxlen, f);
-    fclose(f);
-    return (int)n;
+    ok = fclose(f->fp) == 0 && !f->failed;
+    free(f);
+    return ok ? 0 : -1;
+}
+
+int plat_read_file(const char *name, void *buf, int maxlen)
+{
+    plat_file *f = plat_open(name);
+    int n;
+
+    if (!f)
+        return -1;
+    n = plat_size(f);
+    if (n > maxlen)
+        n = maxlen;
+    if (plat_read_at(f, 0, buf, n) != n)
+        n = -1;
+    plat_close(f);
+    return n;
 }
 
 int plat_write_file(const char *name, const void *buf, int len)
 {
-    char path[320];
-    FILE *f;
-    size_t n;
-    full_path(path, sizeof(path), name);
-    f = fopen(path, "wb");
+    plat_wfile *f = plat_wopen(name);
+    int ok;
+
     if (!f)
         return -1;
-    n = fwrite(buf, 1, (size_t)len, f);
-    fclose(f);
-    return (int)n;
+    ok = plat_write(f, buf, len);
+    if (plat_wclose(f) != 0 || ok != len)
+        return -1;
+    return len;
 }
 
 /* Write the 320x528 framebuffer as a 24-bit BMP (for eyeballing tests). */

@@ -22,6 +22,8 @@ static void set_status(cp_app *a, const char *msg)
     snprintf(a->status, sizeof(a->status), "%s", msg);
 }
 
+/* ---------------------------------------------------------------- dirty */
+
 void app_mark_full(cp_app *a)
 {
     a->full_dirty = 1;
@@ -53,6 +55,32 @@ void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1)
     a->dirty = 1;
 }
 
+static void comp_mark(cp_app *a, int x0, int y0, int x1, int y1)
+{
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    if (!a->comp_dirty) {
+        a->comp_dirty = 1;
+        a->cx0 = x0; a->cy0 = y0; a->cx1 = x1; a->cy1 = y1;
+    } else {
+        if (x0 < a->cx0) a->cx0 = x0;
+        if (y0 < a->cy0) a->cy0 = y0;
+        if (x1 > a->cx1) a->cx1 = x1;
+        if (y1 > a->cy1) a->cy1 = y1;
+    }
+}
+
+void app_invalidate_all(cp_app *a)
+{
+    comp_mark(a, 0, 0, CP_W, CP_H);
+    a->maps_dirty = 1;
+    app_mark_full(a);
+}
+
 void app_toast(cp_app *a, const char *msg)
 {
     snprintf(a->toast, sizeof(a->toast), "%s", msg);
@@ -60,23 +88,49 @@ void app_toast(cp_app *a, const char *msg)
     app_mark_full(a);
 }
 
-
 void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
 {
     int z = a->zoom > 0 ? a->zoom : 1;
-    int x0 = cx0 * z - a->pan_x;
-    int y0 = cy0 * z - a->pan_y;
-    int x1 = cx1 * z - a->pan_x;
-    int y1 = cy1 * z - a->pan_y;
+    int x0, y0, x1, y1;
 
+    comp_mark(a, cx0, cy0, cx1, cy1);
+
+    /* overlays (menu panel, selection bar) and the status box are drawn on
+     * top of the canvas: redrawing all of it is cheaper than juggling */
+    if (a->menu_open || a->sel_state != SEL_NONE) {
+        app_mark_full(a);
+        return;
+    }
+
+    x0 = cx0 * z - a->pan_x;
+    y0 = cy0 * z - a->pan_y;
+    x1 = cx1 * z - a->pan_x;
+    y1 = cy1 * z - a->pan_y;
     if (x1 <= 0 || y1 <= 0 || x0 >= SCREEN_W || y0 >= VIEW_H)
         return;
-    /* the status box lives in the top-left corner: redraw everything then */
-    if (x0 < 140 && y0 < 36) {
+    if (x0 < UI_BOX_W && y0 < UI_BOX_H) {   /* the MENU box lives up there */
         app_mark_full(a);
         return;
     }
     app_mark_rect(a, x0, y0, x1, y1);
+}
+
+/* ----------------------------------------------------------------- maps */
+
+static void update_maps(cp_app *a)
+{
+    int i;
+    int z = a->zoom > 0 ? a->zoom : 1;
+
+    for (i = 0; i < SCREEN_W; i++) {
+        int c = (i + a->pan_x) / z;
+        a->mapx[i] = (c >= 0 && c < CP_W) ? (int16_t)c : (int16_t)-1;
+    }
+    for (i = 0; i < VIEW_H; i++) {
+        int c = (i + a->pan_y) / z;
+        a->mapy[i] = (c >= 0 && c < CP_H) ? (int16_t)c : (int16_t)-1;
+    }
+    a->maps_dirty = 0;
 }
 
 static void clamp_pan(cp_app *a)
@@ -92,37 +146,87 @@ static void clamp_pan(cp_app *a)
     a->pan_y = clamp_int(a->pan_y, 0, max_y);
 }
 
-static void set_zoom_index(cp_app *a, int idx)
+static void ptr_to_center(cp_app *a)
 {
-    int cx, cy;
+    int z = a->zoom > 0 ? a->zoom : 1;
+    a->ptr_x = clamp_int((SCREEN_W / 2 + a->pan_x) / z, 0, CP_W - 1);
+    a->ptr_y = clamp_int((VIEW_H / 2 + a->pan_y) / z, 0, CP_H - 1);
+}
 
-    idx = (idx + ZOOM_COUNT) % ZOOM_COUNT;
-    cx = (SCREEN_W / 2 + a->pan_x) / a->zoom;
-    cy = (VIEW_H / 2 + a->pan_y) / a->zoom;
-    a->zoom = ZOOMS[idx];
-    a->pan_x = cx * a->zoom - SCREEN_W / 2;
-    a->pan_y = cy * a->zoom - VIEW_H / 2;
+static void center_on_ptr(cp_app *a)
+{
+    int z = a->zoom > 0 ? a->zoom : 1;
+    a->pan_x = a->ptr_x * z - SCREEN_W / 2;
+    a->pan_y = a->ptr_y * z - VIEW_H / 2;
     clamp_pan(a);
 }
 
+static void set_zoom_index(cp_app *a, int idx)
+{
+    idx = (idx + ZOOM_COUNT) % ZOOM_COUNT;
+    a->zoom = ZOOMS[idx];
+    center_on_ptr(a);
+    ptr_to_center(a);       /* the pointer is always the zoom centre */
+    a->maps_dirty = 1;
+    app_mark_full(a);
+}
+
+static int zoom_index(const cp_app *a)
+{
+    int i;
+    for (i = 0; i < ZOOM_COUNT; i++)
+        if (ZOOMS[i] == a->zoom)
+            return i;
+    return 0;
+}
+
+/* ------------------------------------------------------------ palette */
+
+static const cp_color *cur_col(const cp_app *a)
+{
+    return palette_cur(&a->pal);
+}
+
+static int cur_transparent(const cp_app *a)
+{
+    return cur_col(a)->a == 0 || a->opacity == 0;
+}
+
+/* ---------------------------------------------------------------- init */
+
 int app_init(cp_app *a)
 {
+    size_t n = (size_t)CP_W * CP_H;
+
     memset(a, 0, sizeof(*a));
     if (canvas_init(&a->cv) != 0)
         return -1;
-    undo_init(&a->undo);
+    if (undo_init(&a->undo) != 0) {
+        canvas_dispose(&a->cv);
+        return -1;
+    }
     palette_reset(&a->pal);
 
-    a->cov = (uint8_t *)calloc((size_t)CP_W * CP_H, 1);
-    if (!a->cov) {
-        canvas_dispose(&a->cv);
+    a->cache = (uint16_t *)malloc(n * sizeof(uint16_t));
+    a->cov = (uint8_t *)calloc(n, 1);
+    a->mapx = (int16_t *)malloc(SCREEN_W * sizeof(int16_t));
+    a->mapy = (int16_t *)malloc(VIEW_H * sizeof(int16_t));
+    a->clip_col = (uint16_t *)malloc(n * sizeof(uint16_t));
+    a->clip_a = (uint8_t *)malloc(n);
+    a->grab_col = (uint16_t *)malloc(n * sizeof(uint16_t));
+    a->grab_a = (uint8_t *)malloc(n);
+    if (!a->cache || !a->cov || !a->mapx || !a->mapy ||
+        !a->clip_col || !a->clip_a || !a->grab_col || !a->grab_a) {
+        app_dispose(a);
         return -1;
     }
 
     a->screen = SCREEN_MAIN;
     a->tool = TOOL_PENCIL;
-    a->zoom = 2;
-    a->cv.active = 0;
+    a->zoom = 2;                   /* always start at the smallest zoom */
+    a->pan_x = 0;
+    a->pan_y = 0;
+    a->cv.active = 0;              /* layer 1 */
     a->vis[0] = 1;
     a->vis[1] = 1;
     a->size = 1;
@@ -131,20 +235,38 @@ int app_init(cp_app *a)
     a->flow = 100;
     a->br_sel = BR_SIZE;
     a->br_drag = -1;
-    a->help = 1;
+    a->ptr_on = 1;
+    a->menu_open = 1;              /* the programme starts on the menu    */
+    a->menu_side = 0;
+    a->rep_key = -1;
 
-    app_load_config(a);   /* colour memory + brush + zoom */
-    clamp_pan(a);
+    app_load_config(a);            /* colours only, nothing else          */
+    ptr_to_center(a);
+    a->maps_dirty = 1;
+    comp_mark(a, 0, 0, CP_W, CP_H);
     set_status(a, "READY");
-    a->dirty = 1;
-    a->full_dirty = 1;
+    app_mark_full(a);
     return 0;
 }
 
 void app_dispose(cp_app *a)
 {
+    free(a->cache);
     free(a->cov);
+    free(a->mapx);
+    free(a->mapy);
+    free(a->clip_col);
+    free(a->clip_a);
+    free(a->grab_col);
+    free(a->grab_a);
+    a->cache = NULL;
     a->cov = NULL;
+    a->mapx = NULL;
+    a->mapy = NULL;
+    a->clip_col = NULL;
+    a->clip_a = NULL;
+    a->grab_col = NULL;
+    a->grab_a = NULL;
     undo_dispose(&a->undo);
     canvas_dispose(&a->cv);
 }
@@ -164,45 +286,35 @@ static void ce_sync_from_rgb(cp_app *a)
 
 void app_color_open(cp_app *a)
 {
-    col_565_to_rgb555(a->pal.cur, &a->ce.r, &a->ce.g, &a->ce.b);
-    col_rgb565_to_hsv(a->pal.cur, &a->ce.h, &a->ce.s, &a->ce.v);
+    const cp_color *c = cur_col(a);
+    uint16_t col = c->a ? c->col : a->pal.slot[0].col;
+
+    col_565_to_rgb555(col, &a->ce.r, &a->ce.g, &a->ce.b);
+    col_rgb565_to_hsv(col, &a->ce.h, &a->ce.s, &a->ce.v);
+    a->ce.a = c->a ? ALPHA_OPAQUE : 0;
     a->ce.mode = 0;
     a->screen = SCREEN_COLOR;
     a->ce_drag = 0;
-    a->help = 0;
     set_status(a, "COLOR SCREEN");
-    a->dirty = 1;
+    app_mark_full(a);
 }
 
 void app_color_apply(cp_app *a)
 {
-    palette_use(&a->pal, col_rgb555_to_565(a->ce.r, a->ce.g, a->ce.b));
+    palette_store(&a->pal, col_rgb555_to_565(a->ce.r, a->ce.g, a->ce.b), a->ce.a);
     a->screen = SCREEN_MAIN;
     set_status(a, "COLOR SET");
-    a->dirty = 1;
+    app_mark_full(a);
 }
 
-void app_brush_open(cp_app *a)
+static void ce_sync(cp_app *a)
 {
-    a->screen = SCREEN_BRUSH;
-    a->br_sel = BR_SIZE;
-    a->br_drag = -1;
-    a->help = 0;
-    set_status(a, "BRUSH SCREEN");
-    a->dirty = 1;
+    if (a->ce.mode == 0)
+        ce_sync_from_hsv(a);
+    else
+        ce_sync_from_rgb(a);
 }
 
-static void brush_set(cp_app *a, int which, int value)
-{
-    switch (which) {
-    case BR_SIZE:    a->size = clamp_int(value, 1, 16); break;
-    case BR_SPACING: a->spacing = clamp_int(value, 1, 16); break;
-    case BR_OPACITY: a->opacity = clamp_int(value, 0, 100); break;
-    case BR_FLOW:    a->flow = clamp_int(value, 0, 100); break;
-    }
-}
-
-/* x position on a colour bar -> value in 0..max */
 static int bar_to_value(int x, int max)
 {
     int v = x - CS_BAR_X;
@@ -215,6 +327,7 @@ static int bar_to_value(int x, int max)
 
 static void color_set_from_x(cp_app *a, int bar, int x)
 {
+    a->ce.a = ALPHA_OPAQUE;
     if (a->ce.mode == 0) {
         int v = bar_to_value(x, 255);
         if (bar == CH_HUE)
@@ -223,7 +336,6 @@ static void color_set_from_x(cp_app *a, int bar, int x)
             a->ce.s = v;
         else
             a->ce.v = v;
-        ce_sync_from_hsv(a);
     } else {
         int v = bar_to_value(x, 31);
         if (bar == CH_HUE)
@@ -232,34 +344,36 @@ static void color_set_from_x(cp_app *a, int bar, int x)
             a->ce.g = v;
         else
             a->ce.b = v;
-        ce_sync_from_rgb(a);
     }
+    ce_sync(a);
 }
 
 static void color_toggle_mode(cp_app *a)
 {
     a->ce.mode = !a->ce.mode;
     if (a->ce.mode == 0)
-        ce_sync_from_rgb(a);       /* HSV bars now follow the RGB triple */
+        ce_sync_from_rgb(a);
     else
-        ce_sync_from_hsv(a);       /* RGB bars now follow hue/sat/val   */
+        ce_sync_from_hsv(a);
 }
 
 static void color_screen_event(cp_app *a, const cp_event *ev)
 {
     if (ev->type == EV_KEY) {
+        int key = ev->key;
         if (ev->dir != KEYDIR_DOWN)
             return;
-        switch (ev->key) {
+        switch (key) {
         case K_EXE: app_color_apply(a); return;
         case K_BACK:
             a->screen = SCREEN_MAIN;
-            a->dirty = 1;
+            app_mark_full(a);
             return;
         case K_0: color_toggle_mode(a); break;
         case K_LEFT:
         case K_RIGHT: {
-            int d = ev->key == K_RIGHT ? 1 : -1;
+            int d = (key == K_RIGHT) ? 1 : -1;
+            a->ce.a = ALPHA_OPAQUE;
             if (a->ce.mode == 0)
                 a->ce.h = clamp_int(a->ce.h + d * 4, 0, 255);
             else
@@ -268,7 +382,8 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
         }
         case K_UP:
         case K_DOWN: {
-            int d = ev->key == K_UP ? 1 : -1;
+            int d = (key == K_UP) ? 1 : -1;
+            a->ce.a = ALPHA_OPAQUE;
             if (a->ce.mode == 0)
                 a->ce.v = clamp_int(a->ce.v + d * 4, 0, 255);
             else
@@ -277,39 +392,36 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
         }
         case K_ADD:
         case K_SUB: {
-            int d = ev->key == K_ADD ? 1 : -1;
+            int d = (key == K_ADD) ? 1 : -1;
+            a->ce.a = ALPHA_OPAQUE;
             if (a->ce.mode == 0)
                 a->ce.s = clamp_int(a->ce.s + d * 8, 0, 255);
             else
                 a->ce.b = clamp_int(a->ce.b + d, 0, 31);
             break;
         }
+        case K_CLEAR:
+            a->screen = SCREEN_MAIN;
+            app_mark_full(a);
+            return;
         default:
             return;
         }
-        if (a->ce.mode == 0)
-            ce_sync_from_hsv(a);
-        else
-            ce_sync_from_rgb(a);
-        a->dirty = 1;
+        ce_sync(a);
+        app_mark_full(a);
         return;
     }
 
     if (ev->dir == KEYDIR_DOWN) {
-        int slot = ui_color_swatch(ev->x, ev->y);
+        int slot = ui_color_slot(ev->x, ev->y);
         if (slot >= 0) {
-            uint16_t c;
-            if (slot >= CP_PAL) {
-                if (slot - CP_PAL >= a->pal.n_recent)
-                    return;
-                c = a->pal.recent[slot - CP_PAL];
-            } else {
-                c = a->pal.pal[slot];
-            }
-            col_565_to_rgb555(c, &a->ce.r, &a->ce.g, &a->ce.b);
-            col_rgb565_to_hsv(c, &a->ce.h, &a->ce.s, &a->ce.v);
+            const cp_color *c = &a->pal.slot[slot];
+            uint16_t col = c->col;
+            col_565_to_rgb555(col, &a->ce.r, &a->ce.g, &a->ce.b);
+            col_rgb565_to_hsv(col, &a->ce.h, &a->ce.s, &a->ce.v);
+            a->ce.a = c->a ? ALPHA_OPAQUE : 0;
             a->ce_drag = 0;
-            a->dirty = 1;
+            app_mark_full(a);
             return;
         }
         switch (ui_color_hit(ev->x, ev->y)) {
@@ -322,6 +434,25 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
         case CH_MODE:
             color_toggle_mode(a);
             break;
+        case CH_T:
+            a->ce.a = 0;
+            set_status(a, "TRANSPARENT");
+            break;
+        case CH_CLR:
+            undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
+            canvas_blank(&a->cv, a->cv.active);
+            set_status(a, "LAYER CLEARED");
+            app_invalidate_all(a);
+            return;
+        case CH_COVER:
+            /* one key: cover the whole layer with the paper colour, so that
+             * erasing and filling with the transparent colour work on a
+             * uniform base again */
+            undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
+            canvas_clear(&a->cv, a->cv.active, BG_COLOR);
+            set_status(a, "LAYER BASED");
+            app_invalidate_all(a);
+            return;
         case CH_OK:
             app_color_apply(a);
             return;
@@ -331,15 +462,46 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
         default:
             return;
         }
-        a->dirty = 1;
+        app_mark_full(a);
         return;
     }
 
     if (ev->dir == KEYDIR_HELD && a->ce_drag) {
         color_set_from_x(a, a->ce_drag, ev->x);
-        a->dirty = 1;
+        app_mark_full(a);
     } else if (ev->dir == KEYDIR_UP) {
         a->ce_drag = 0;
+    }
+}
+
+/* --------------------------------------------------------------- brush */
+
+void app_brush_open(cp_app *a)
+{
+    a->screen = SCREEN_BRUSH;
+    a->br_sel = BR_SIZE;
+    a->br_drag = -1;
+    set_status(a, "BRUSH SCREEN");
+    app_mark_full(a);
+}
+
+static void brush_set(cp_app *a, int which, int value)
+{
+    switch (which) {
+    case BR_SIZE:    a->size = clamp_int(value, 1, 16); break;
+    case BR_SPACING: a->spacing = clamp_int(value, 1, 16); break;
+    case BR_OPACITY: a->opacity = clamp_int(value, 0, 100); break;
+    case BR_FLOW:    a->flow = clamp_int(value, 0, 100); break;
+    }
+}
+
+static int brush_get(const cp_app *a, int which)
+{
+    switch (which) {
+    case BR_SIZE: return a->size;
+    case BR_SPACING: return a->spacing;
+    case BR_OPACITY: return a->opacity;
+    default: return a->flow;
     }
 }
 
@@ -351,8 +513,9 @@ static void brush_screen_event(cp_app *a, const cp_event *ev)
         switch (ev->key) {
         case K_EXE:
         case K_BACK:
+        case K_CLEAR:
             a->screen = SCREEN_MAIN;
-            a->dirty = 1;
+            app_mark_full(a);
             return;
         case K_UP:
             a->br_sel = clamp_int(a->br_sel - 1, 0, BR_COUNT - 1);
@@ -363,16 +526,14 @@ static void brush_screen_event(cp_app *a, const cp_event *ev)
         case K_LEFT:
         case K_RIGHT: {
             int step = (a->br_sel >= BR_OPACITY) ? 5 : 1;
-            int v = a->br_sel == BR_SIZE ? a->size :
-                    a->br_sel == BR_SPACING ? a->spacing :
-                    a->br_sel == BR_OPACITY ? a->opacity : a->flow;
+            int v = brush_get(a, a->br_sel);
             brush_set(a, a->br_sel, v + (ev->key == K_RIGHT ? step : -step));
             break;
         }
         default:
             return;
         }
-        a->dirty = 1;
+        app_mark_full(a);
         return;
     }
 
@@ -385,18 +546,18 @@ static void brush_screen_event(cp_app *a, const cp_event *ev)
         } else if (hit == CH_OK || hit == CH_CANCEL) {
             a->screen = SCREEN_MAIN;
         }
-        a->dirty = 1;
+        app_mark_full(a);
         return;
     }
     if (ev->dir == KEYDIR_HELD && a->br_drag >= 0) {
         brush_set(a, a->br_drag, ui_brush_value(a->br_drag, ev->x));
-        a->dirty = 1;
+        app_mark_full(a);
     } else if (ev->dir == KEYDIR_UP) {
         a->br_drag = -1;
     }
 }
 
-/* ------------------------------------------------------------- file dialog */
+/* ----------------------------------------------------------- file dialog */
 
 static int has_bmp_suffix(const char *s)
 {
@@ -411,15 +572,15 @@ static int has_bmp_suffix(const char *s)
 
 void app_file_open(cp_app *a, int mode)
 {
-    const char *def = mode == FILE_BMP ? "cpaint.bmp" : "cpaint.cpc";
+    const char *def = (mode == FILE_BMP) ? "cpaint.bmp" : "cpaint.cpc";
 
     a->file_mode = mode;
     a->file_fresh = 1;
+    a->file_caps = 0;
     strncpy(a->fname, def, sizeof(a->fname) - 1);
     a->fname[sizeof(a->fname) - 1] = 0;
     a->screen = SCREEN_FILE;
-    a->help = 0;
-    a->dirty = 1;
+    app_mark_full(a);
 }
 
 static void fname_backspace(cp_app *a)
@@ -447,10 +608,11 @@ static void fname_add(cp_app *a, int ch)
 void app_file_apply(cp_app *a)
 {
     int ok = -1;
+    const char *verb;
 
     if (a->fname[0] == 0) {
         set_status(a, "NO NAME");
-        a->dirty = 1;
+        app_mark_full(a);
         return;
     }
 
@@ -463,28 +625,43 @@ void app_file_apply(cp_app *a)
         ok = app_save_project(a, a->fname);
         break;
     case FILE_LOAD:
+        undo_push_both(&a->undo, &a->cv);
         if (has_bmp_suffix(a->fname))
             ok = app_load_bmp(a, a->fname);
         else
             ok = app_load_project(a, a->fname);
+        if (ok != 0)
+            undo_pop(&a->undo, &a->cv);    /* keep the canvas as it was */
         break;
     case FILE_BMP:
         ok = app_export_bmp(a, a->fname);
         break;
     }
+
     a->screen = SCREEN_MAIN;
+    app_invalidate_all(a);             /* the whole picture may have changed */
     if (ok == 0) {
         char msg[40];
-        const char *verb = a->file_mode == FILE_LOAD ? "LOADED"
-                         : (a->file_mode == FILE_BMP ? "BMP SAVED" : "SAVED");
-        snprintf(msg, sizeof(msg), "%s %.18s", verb, a->fname);
+        verb = (a->file_mode == FILE_LOAD) ? "LOADED"
+             : (a->file_mode == FILE_BMP ? "BMP SAVED" : "SAVED");
+        snprintf(msg, sizeof(msg), "%s %.16s", verb, a->fname);
         set_status(a, "OK");
         app_toast(a, msg);
     } else {
-        set_status(a, "FILE FAIL");
-        app_toast(a, "FILE FAIL");
+        const char *why = "FILE FAIL";
+        if (a->file_mode == FILE_LOAD && has_bmp_suffix(a->fname)) {
+            if (ok == BMP_EFMT)
+                why = "BMP FORMAT";
+            else if (ok == BMP_EBIG)
+                why = "BMP TOO BIG";
+            else if (ok == BMP_EOPEN)
+                why = "BMP OPEN";
+        }
+        set_status(a, why);
+        app_toast(a, why);
     }
-    a->dirty = 1;
+    app_render(a);                     /* show the loaded picture right away */
+    app_mark_full(a);
 }
 
 static void file_screen_event(cp_app *a, const cp_event *ev)
@@ -508,18 +685,21 @@ static void file_screen_event(cp_app *a, const cp_event *ev)
         default:
             return;
         }
-        a->dirty = 1;
+        app_mark_full(a);
         return;
     }
 
     if (ev->dir == KEYDIR_DOWN) {
         int ch = 0;
-        switch (ui_file_hit(ev->x, ev->y, &ch)) {
+        switch (ui_file_hit(a, ev->x, ev->y, &ch)) {
         case FH_CHAR:
             fname_add(a, ch);
             break;
         case FH_DEL:
             fname_backspace(a);
+            break;
+        case FH_CAPS:
+            a->file_caps = !a->file_caps;
             break;
         case FH_OK:
             app_file_apply(a);
@@ -530,104 +710,57 @@ static void file_screen_event(cp_app *a, const cp_event *ev)
         default:
             return;
         }
-        a->dirty = 1;
+        app_mark_full(a);
     }
 }
 
-/* ---------------------------------------------------------------- keys */
+/* ---------------------------------------------------------------- tools */
 
-static void main_key(cp_app *a, int key)
+void app_tool_select(cp_app *a, int tool)
 {
-    if (a->help) {
-        a->help = 0;
-        a->dirty = 1;
-        if (key == K_0)
-            return;
-    }
-
-    switch (key) {
-    case K_1: a->tool = TOOL_PENCIL; set_status(a, "PENCIL"); break;
-    case K_2: a->tool = TOOL_ERASER; set_status(a, "ERASER"); break;
-    case K_3: a->tool = TOOL_FILL;   set_status(a, "FILL");   break;
-    case K_4: a->tool = TOOL_PICK;   set_status(a, "PICK");   break;
-    case K_5: a->tool = TOOL_PAN;    set_status(a, "PAN");    break;
-
-    case K_ADD:  brush_set(a, BR_SIZE, a->size + 1); set_status(a, "BRUSH UP"); break;
-    case K_SUB:  brush_set(a, BR_SIZE, a->size - 1); set_status(a, "BRUSH DOWN"); break;
-
-    case K_EXE: {
-        int i, idx = 0;
-        for (i = 0; i < ZOOM_COUNT; i++)
-            if (ZOOMS[i] == a->zoom)
-                idx = i;
-        set_zoom_index(a, idx + 1);
-        set_status(a, "ZOOM");
-        break;
-    }
-
-    case K_LEFT  : a->pan_x -= 8; clamp_pan(a); break;
-    case K_RIGHT : a->pan_x += 8; clamp_pan(a); break;
-    case K_UP    : a->pan_y -= 8; clamp_pan(a); break;
-    case K_DOWN  : a->pan_y += 8; clamp_pan(a); break;
-
-    case K_Z:
-        set_status(a, undo_pop(&a->undo, &a->cv) ? "UNDO OK" : "NO UNDO");
-        break;
-    case K_REDO:
-        set_status(a, redo_pop(&a->undo, &a->cv) ? "REDO OK" : "NO REDO");
-        break;
-    case K_X:
-        a->cv.active = 1 - a->cv.active;
-        set_status(a, "LAYER SWAP");
-        break;
-    case K_Y:
-        a->vis[a->cv.active] = !a->vis[a->cv.active];
-        set_status(a, "VIS TOGGLE");
-        break;
-
-    case K_6: app_file_open(a, FILE_SAVE); return;
-    case K_7: app_file_open(a, FILE_LOAD); return;
-    case K_8: app_file_open(a, FILE_BMP); return;
-    case K_9:
-        undo_push(&a->undo, &a->cv);
-        canvas_blank(&a->cv, a->cv.active);
-        set_status(a, "LAYER CLEAR");
-        break;
-    case K_0:
-        a->help = 1;
-        set_status(a, "HELP");
-        break;
-    case K_CLEAR:
-        a->quit = 1;
+    static const char *NAMES[TOOL_COUNT] = {
+        "PENCIL", "ERASER", "FILL", "PICK", "SELECT", "PAN"
+    };
+    if (tool < 0 || tool >= TOOL_COUNT)
         return;
-    default:
-        return;
+    a->tool = tool;
+    if (tool != TOOL_SELECT) {
+        a->sel_state = SEL_NONE;
+        a->sel_drag = 0;
     }
-    a->dirty = 1;
+    set_status(a, NAMES[tool]);
+    app_mark_full(a);
 }
 
-/* -------------------------------------------------------------- strokes */
+/* ------------------------------------------------------------- strokes */
 
-static void stroke_stamp(cp_app *a, int cx, int cy)
+static void stroke_put(cp_app *a, int cx, int cy)
 {
     int s = a->size;
     int half = (s - 1) / 2;
     int step = a->flow * 255 / 100;
     int cap = a->opacity * 255 / 100;
+    int erase = (a->tool == TOOL_ERASER) || cur_transparent(a);
+    uint16_t color = cur_col(a)->col;
     int dx, dy;
+    int layer = a->cv.active;
+    cp_layer *L = &a->cv.l[layer];
+    const cp_layer *P = a->undo.pre_valid ? &a->undo.pre : &a->cv.l[layer];
 
     for (dy = 0; dy < s; dy++) {
+        int y = cy - half + dy;
+        if (y < 0 || y >= CP_H)
+            continue;
         for (dx = 0; dx < s; dx++) {
             int x = cx - half + dx;
-            int y = cy - half + dy;
             size_t i;
             int old, nw;
 
-            if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+            if (x < 0 || x >= CP_W)
                 continue;
             i = (size_t)y * CP_W + x;
-            if (a->tool == TOOL_ERASER) {
-                a->cv.l[a->cv.active].msk[i] = 0;
+            if (erase) {
+                L->a[i] = 0;
                 continue;
             }
             old = a->cov[i];
@@ -636,156 +769,748 @@ static void stroke_stamp(cp_app *a, int cx, int cy)
                 nw = cap;
             if (nw <= old)
                 continue;
-            canvas_blend(&a->cv, a->cv.active, x, y, a->pal.cur, nw - old);
             a->cov[i] = (uint8_t)nw;
+            if (nw >= 255 || P->a[i] == 0) {
+                L->col[i] = color;
+                L->a[i] = (uint8_t)nw;
+            } else {
+                uint16_t oc;
+                uint8_t oa;
+                canvas_over(color, nw, P->col[i], P->a[i], &oc, &oa);
+                L->col[i] = oc;
+                L->a[i] = oa;
+            }
         }
     }
+    undo_touch(&a->undo, cx - half, cy - half, cx - half + s, cy - half + s);
     app_mark_canvas(a, cx - half, cy - half, cx - half + s, cy - half + s);
 }
 
-static void stroke_begin(cp_app *a, int cx, int cy)
+/* Bresenham walk between two canvas points honouring the stamp spacing */
+static void stroke_seg(cp_app *a, int x0, int y0, int x1, int y1)
 {
-    undo_push(&a->undo, &a->cv);
-    app_mark_full(a);          /* refresh the status line / undo counter once */
-    memset(a->cov, 0, (size_t)CP_W * CP_H);
-    a->drawing = 1;
-    a->stroke_step = 0;
-    a->last_cx = cx;
-    a->last_cy = cy;
-    stroke_stamp(a, cx, cy);
-}
-
-static void stroke_extend(cp_app *a, int x1, int y1)
-{
-    int x0 = a->last_cx, y0 = a->last_cy;
     int dx = x1 - x0, dy = y1 - y0;
     int sx = dx < 0 ? -1 : 1;
     int sy = dy < 0 ? -1 : 1;
     int err, e2;
-    int counter = a->stroke_step;
+    int counter = a->spacing > 0 ? (a->spacing - 1) : 0;
 
     if (dx < 0) dx = -dx;
     if (dy < 0) dy = -dy;
     err = dx - dy;
 
     for (;;) {
-        int nx, ny;
         if (x0 == x1 && y0 == y1)
             break;
         e2 = 2 * err;
         if (e2 > -dy) { err -= dy; x0 += sx; }
-        if (e2 < dx) { err += dx; y0 += sy; }
-        nx = x0;
-        ny = y0;
+        if (e2 < dx)  { err += dx; y0 += sy; }
         counter++;
         if (counter >= a->spacing) {
-            stroke_stamp(a, nx, ny);
+            stroke_put(a, x0, y0);
             counter = 0;
         }
     }
-    a->stroke_step = counter;
-    a->last_cx = x1;
-    a->last_cy = y1;
 }
 
-/* -------------------------------------------------------------- touches */
+/* quadratic Bezier a -> b with control c, sampled into short segments */
+static void stroke_quad(cp_app *a, int ax, int ay, int cx, int cy, int bx, int by)
+{
+    int dist = (abs(ax - bx) + abs(ay - by));
+    int steps = dist < 2 ? 2 : dist;
+    int i;
+    int px = ax, py = ay;
+
+    if (steps > 64)
+        steps = 64;
+    for (i = 1; i <= steps; i++) {
+        int t = i * 256 / steps;
+        int u = 256 - t;
+        int x = (u * u * ax + 2 * u * t * cx + t * t * bx) >> 16;
+        int y = (u * u * ay + 2 * u * t * cy + t * t * by) >> 16;
+        stroke_seg(a, px, py, x, y);
+        px = x;
+        py = y;
+    }
+}
+
+static void stroke_sample(cp_app *a, int x, int y)
+{
+    if (!a->have_mid) {
+        int mx = (a->lb_x + x) / 2;
+        int my = (a->lb_y + y) / 2;
+        stroke_seg(a, a->lb_x, a->lb_y, mx, my);
+        a->mid_x = mx;
+        a->mid_y = my;
+        a->have_mid = 1;
+    } else {
+        int mx = (a->lb_x + x) / 2;
+        int my = (a->lb_y + y) / 2;
+        stroke_quad(a, a->mid_x, a->mid_y, a->lb_x, a->lb_y, mx, my);
+        a->mid_x = mx;
+        a->mid_y = my;
+    }
+    a->lb_x = x;
+    a->lb_y = y;
+}
+
+static void traj_push(cp_app *a, int x, int y)
+{
+    if (a->traj_n >= TRAJ_MAX) {
+        /* keep the queue bounded, never lose a sample: paint the oldest now */
+        cp_pt p = a->traj[0];
+        memmove(&a->traj[0], &a->traj[1], (size_t)(TRAJ_MAX - 1) * sizeof(cp_pt));
+        a->traj_n--;
+        stroke_sample(a, p.x, p.y);
+    }
+    a->traj[a->traj_n].x = (int16_t)x;
+    a->traj[a->traj_n].y = (int16_t)y;
+    a->traj_n++;
+}
+
+int app_pending(const cp_app *a)
+{
+    return a->traj_n > 0 || a->stroke_ended;
+}
+
+void app_pump(cp_app *a, int budget)
+{
+    while (budget-- > 0 && a->traj_n > 0) {
+        cp_pt p = a->traj[0];
+        a->traj_n--;
+        memmove(&a->traj[0], &a->traj[1], (size_t)a->traj_n * sizeof(cp_pt));
+        stroke_sample(a, p.x, p.y);
+    }
+    if (a->traj_n == 0 && a->stroke_ended) {
+        if (a->have_mid)
+            stroke_seg(a, a->mid_x, a->mid_y, a->lb_x, a->lb_y);
+        undo_commit(&a->undo, &a->cv);
+        a->stroke_ended = 0;
+        a->drawing = 0;
+        a->have_mid = 0;
+        app_mark_rect(a, 0, 0, UI_BOX_W, UI_BOX_H);
+    }
+}
+
+static void stroke_begin(cp_app *a, int cx, int cy)
+{
+    /* never draw into a hidden layer: jump to one that can be seen */
+    if (!a->vis[a->cv.active]) {
+        if (a->vis[1 - a->cv.active])
+            a->cv.active = 1 - a->cv.active;
+        else
+            a->vis[a->cv.active] = 1;
+        set_status(a, "LAYER SWITCHED");
+    }
+    undo_begin(&a->undo, &a->cv);
+    memset(a->cov, 0, (size_t)CP_W * CP_H);
+    a->traj_n = 0;
+    a->stroke_ended = 0;
+    a->drawing = 1;
+    a->have_mid = 0;
+    a->lb_x = cx;
+    a->lb_y = cy;
+    stroke_put(a, cx, cy);
+    app_mark_rect(a, 0, 0, UI_BOX_W, UI_BOX_H);
+}
+
+/* ------------------------------------------------------------ selection */
+
+static void sel_reset(cp_app *a)
+{
+    if (a->sel_state == SEL_FLOAT) {
+        app_mark_full(a);
+    }
+    a->sel_state = SEL_NONE;
+    a->sel_drag = 0;
+    app_mark_full(a);
+}
+
+static void sel_norm(cp_app *a, int x0, int y0, int x1, int y1)
+{
+    if (x1 < x0) { int t = x0; x0 = x1; x1 = t; }
+    if (y1 < y0) { int t = y0; y0 = y1; y1 = t; }
+    x0 = clamp_int(x0, 0, CP_W - 1);
+    y0 = clamp_int(y0, 0, CP_H - 1);
+    x1 = clamp_int(x1, 0, CP_W - 1);
+    y1 = clamp_int(y1, 0, CP_H - 1);
+    a->sel_x0 = x0;
+    a->sel_y0 = y0;
+    a->sel_x1 = x1 + 1;
+    a->sel_y1 = y1 + 1;
+}
+
+static void sel_rect(cp_app *a, int *x0, int *y0, int *x1, int *y1)
+{
+    if (a->sel_state == SEL_FLOAT) {
+        *x0 = a->clip_ox;
+        *y0 = a->clip_oy;
+        *x1 = a->clip_ox + a->clip_w;
+        *y1 = a->clip_oy + a->clip_h;
+    } else {
+        *x0 = a->sel_x0;
+        *y0 = a->sel_y0;
+        *x1 = a->sel_x1;
+        *y1 = a->sel_y1;
+    }
+}
+
+static void sel_copy(cp_app *a)
+{
+    int x0, y0, x1, y1;
+    sel_rect(a, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    a->clip_w = x1 - x0;
+    a->clip_h = y1 - y0;
+    canvas_read_rect(&a->cv, a->cv.active, x0, y0, a->clip_w, a->clip_h,
+                     a->clip_col, a->clip_a);
+    a->clip_valid = 1;
+    a->clip_ox = x0;
+    a->clip_oy = y0;
+    set_status(a, "COPIED");
+    app_mark_full(a);
+}
+
+static void sel_clear(cp_app *a)
+{
+    int x0, y0, x1, y1;
+    sel_rect(a, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0, y0, x1, y1);
+    canvas_clear_rect(&a->cv, a->cv.active, x0, y0, x1, y1);
+    if (a->sel_state == SEL_FLOAT)
+        a->sel_state = SEL_NONE;
+    set_status(a, "DELETED");
+    app_invalidate_all(a);
+}
+
+static void sel_paste(cp_app *a)
+{
+    int x, y;
+
+    if (!a->clip_valid || a->clip_w <= 0 || a->clip_h <= 0)
+        return;
+    x = a->clip_ox;
+    y = a->clip_oy;
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, x, y,
+                   x + a->clip_w, y + a->clip_h);
+    canvas_write_rect(&a->cv, a->cv.active, x, y, a->clip_w, a->clip_h,
+                      a->clip_col, a->clip_a);
+    set_status(a, "PASTED");
+    app_invalidate_all(a);
+}
+
+static void sel_rotate(cp_app *a)
+{
+    int x0, y0, x1, y1, w, h, cx, cy, nw, nh;
+
+    if (a->sel_state == SEL_FLOAT)
+        return;
+    sel_rect(a, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    w = x1 - x0;
+    h = y1 - y0;
+    cx = (x0 + x1) / 2;
+    cy = (y0 + y1) / 2;
+
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0, y0, x1, y1);
+    tool_rotate90(&a->cv, a->cv.active, x0, y0, x1, y1, a->clip_col, a->clip_a);
+
+    nw = h;
+    nh = w;
+    a->sel_x0 = clamp_int(cx - nw / 2, 0, CP_W - 1);
+    a->sel_y0 = clamp_int(cy - nh / 2, 0, CP_H - 1);
+    a->sel_x1 = clamp_int(a->sel_x0 + nw, 1, CP_W);
+    a->sel_y1 = clamp_int(a->sel_y0 + nh, 1, CP_H);
+    a->sel_state = SEL_READY;
+    set_status(a, "ROTATED");
+    app_invalidate_all(a);
+}
+
+static void sel_lift(cp_app *a, int px, int py)
+{
+    int x0, y0, x1, y1;
+
+    sel_rect(a, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+
+    undo_begin(&a->undo, &a->cv);
+    a->clip_w = x1 - x0;
+    a->clip_h = y1 - y0;
+    canvas_read_rect(&a->cv, a->cv.active, x0, y0, a->clip_w, a->clip_h,
+                     a->clip_col, a->clip_a);
+    canvas_clear_rect(&a->cv, a->cv.active, x0, y0, x1, y1);
+    undo_touch(&a->undo, x0, y0, x1, y1);
+    a->clip_valid = 1;
+
+    a->clip_ox = x0;
+    a->clip_oy = y0;
+    /* the source area is transparent now: that is the background to restore */
+    canvas_read_rect(&a->cv, a->cv.active, a->clip_ox, a->clip_oy,
+                     a->clip_w, a->clip_h, a->grab_col, a->grab_a);
+    canvas_write_rect(&a->cv, a->cv.active, a->clip_ox, a->clip_oy,
+                      a->clip_w, a->clip_h, a->clip_col, a->clip_a);
+    undo_touch(&a->undo, a->clip_ox, a->clip_oy,
+               a->clip_ox + a->clip_w, a->clip_oy + a->clip_h);
+
+    a->sel_state = SEL_FLOAT;
+    a->sel_grab_x = px;
+    a->sel_grab_y = py;
+    set_status(a, "MOVING");
+    app_invalidate_all(a);
+}
+
+static void sel_move_to(cp_app *a, int nx, int ny)
+{
+    if (a->sel_state != SEL_FLOAT)
+        return;
+    if (nx == a->clip_ox && ny == a->clip_oy)
+        return;
+    /* put the background back, then drop the block at the new spot */
+    canvas_write_rect(&a->cv, a->cv.active, a->clip_ox, a->clip_oy,
+                      a->clip_w, a->clip_h, a->grab_col, a->grab_a);
+    canvas_read_rect(&a->cv, a->cv.active, nx, ny,
+                     a->clip_w, a->clip_h, a->grab_col, a->grab_a);
+    canvas_write_rect(&a->cv, a->cv.active, nx, ny,
+                      a->clip_w, a->clip_h, a->clip_col, a->clip_a);
+    a->clip_ox = nx;
+    a->clip_oy = ny;
+    undo_touch(&a->undo, nx, ny, nx + a->clip_w, ny + a->clip_h);
+    app_invalidate_all(a);
+}
+
+void app_sel_bar(cp_app *a, int action)
+{
+    switch (action) {
+    case SB_MOVE:
+        if (a->sel_state == SEL_FLOAT)
+            set_status(a, "ALREADY MOVING");
+        else
+            sel_lift(a, a->sel_x0, a->sel_y0);
+        break;
+    case SB_COPY:  sel_copy(a); break;
+    case SB_CUT:
+        sel_copy(a);
+        sel_clear(a);
+        break;
+    case SB_DEL:   sel_clear(a); break;
+    case SB_ROT:   sel_rotate(a); break;
+    case SB_PASTE: sel_paste(a); break;
+    case SB_DONE:
+        if (a->sel_state == SEL_FLOAT) {
+            undo_commit(&a->undo, &a->cv);
+            a->sel_state = SEL_READY;
+        }
+        sel_reset(a);
+        set_status(a, "SELECT OFF");
+        break;
+    default:
+        break;
+    }
+}
+
+/* -------------------------------------------------------------- layers */
+
+static void layer_clear(cp_app *a)
+{
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
+    canvas_blank(&a->cv, a->cv.active);
+    set_status(a, "LAYER CLEAR");
+    app_invalidate_all(a);
+}
+
+static void layer_merge(cp_app *a)
+{
+    size_t i, n = (size_t)CP_W * CP_H;
+
+    if (CP_LAYERS < 2)
+        return;
+    undo_push_both(&a->undo, &a->cv);
+    for (i = 0; i < n; i++) {
+        uint16_t cc;
+        uint8_t aa;
+        canvas_over(a->cv.l[1].col[i], a->cv.l[1].a[i],
+                    a->cv.l[0].col[i], a->cv.l[0].a[i], &cc, &aa);
+        a->cv.l[0].col[i] = cc;
+        a->cv.l[0].a[i] = aa;
+    }
+    canvas_blank(&a->cv, 1);
+    a->cv.active = 0;
+    a->vis[1] = 1;
+    set_status(a, "MERGED DOWN");
+    app_invalidate_all(a);
+}
+
+static void layer_switch(cp_app *a)
+{
+    a->cv.active = 1 - a->cv.active;
+    if (!a->vis[a->cv.active])
+        a->vis[a->cv.active] = 1;
+    set_status(a, "LAYER SWAP");
+    app_mark_full(a);
+}
+
+static void layer_hide(cp_app *a)
+{
+    int other;
+
+    a->vis[a->cv.active] = !a->vis[a->cv.active];
+    if (!a->vis[a->cv.active]) {
+        /* never keep painting into a layer you cannot see: move to the other
+         * one, and make it visible again if it was hidden as well */
+        other = 1 - a->cv.active;
+        if (!a->vis[other])
+            a->vis[other] = 1;
+        a->cv.active = other;
+        set_status(a, "HIDDEN, LAYER SWAP");
+    } else {
+        set_status(a, "VIS TOGGLE");
+    }
+    app_mark_full(a);
+}
+
+static void menu_action(cp_app *a, int act)
+{
+    switch (act) {
+    case MI_SWAP:
+        a->menu_side = !a->menu_side;
+        app_mark_full(a);
+        break;
+    case MI_CLOSE:
+        a->menu_open = 0;
+        app_mark_full(a);
+        break;
+    case MI_L1:
+    case MI_L2: {
+        int l = (act == MI_L2) ? 1 : 0;
+        a->cv.active = l;
+        if (!a->vis[l])
+            a->vis[l] = 1;
+        set_status(a, "LAYER SELECTED");
+        app_mark_full(a);
+        break;
+    }
+    case MI_EYE1:
+    case MI_EYE2: {
+        int l = (act == MI_EYE2) ? 1 : 0;
+        a->vis[l] = !a->vis[l];
+        app_mark_full(a);
+        break;
+    }
+    case MI_CLEAR:  layer_clear(a); break;
+    case MI_MERGE:  layer_merge(a); break;
+    case MI_SWITCH: layer_switch(a); break;
+    case MI_HIDE:   layer_hide(a); break;
+    case MI_COLOR:  app_color_open(a); break;
+    case MI_BRUSH:  app_brush_open(a); break;
+    case MI_PTR:
+        a->ptr_on = !a->ptr_on;
+        app_mark_full(a);
+        break;
+    case MI_EXIT:
+        a->quit = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+void app_menu_action(cp_app *a, int act)
+{
+    menu_action(a, act);
+}
+
+void app_sel_move_to(cp_app *a, int nx, int ny)
+{
+    sel_move_to(a, nx, ny);
+}
+
+/* ----------------------------------------------------------------- keys */
+
+void app_repeat(cp_app *a, int key)
+{
+    if (a->screen != SCREEN_MAIN)
+        return;
+    switch (key) {
+    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_RIGHT: a->pan_x += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_UP:    a->pan_y -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_DOWN:  a->pan_y += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_ADD:   brush_set(a, BR_SIZE, a->size + 1); app_mark_full(a); break;
+    case K_SUB:   brush_set(a, BR_SIZE, a->size - 1); app_mark_full(a); break;
+    default: break;
+    }
+}
+
+static int key_repeatable(int key)
+{
+    return key == K_LEFT || key == K_RIGHT || key == K_UP || key == K_DOWN ||
+           key == K_ADD || key == K_SUB;
+}
+
+static void main_key(cp_app *a, int key)
+{
+    switch (key) {
+    case K_1: app_tool_select(a, TOOL_PENCIL); return;
+    case K_2: app_tool_select(a, TOOL_ERASER); return;
+    case K_3: app_tool_select(a, TOOL_FILL);   return;
+    case K_4: app_tool_select(a, TOOL_PICK);   return;
+    case K_5: app_tool_select(a, TOOL_SELECT); return;
+    case K_6: app_tool_select(a, TOOL_PAN);    return;
+
+    case K_ADD: brush_set(a, BR_SIZE, a->size + 2); set_status(a, "BRUSH UP"); break;
+    case K_SUB: brush_set(a, BR_SIZE, a->size - 2); set_status(a, "BRUSH DOWN"); break;
+
+    case K_EXE:
+        set_zoom_index(a, zoom_index(a) + 1);
+        set_status(a, "ZOOM");
+        break;
+
+    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
+    case K_RIGHT: a->pan_x += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
+    case K_UP:    a->pan_y -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
+    case K_DOWN:  a->pan_y += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
+
+    case K_Z:
+        if (undo_pop(&a->undo, &a->cv)) {
+            set_status(a, "UNDO OK");
+            app_invalidate_all(a);
+        } else {
+            set_status(a, "NO UNDO");
+        }
+        break;
+    case K_CARET:
+    case K_REDO:
+        if (redo_pop(&a->undo, &a->cv)) {
+            set_status(a, "REDO OK");
+            app_invalidate_all(a);
+        } else {
+            set_status(a, "NO REDO");
+        }
+        break;
+    case K_EQUALS: layer_switch(a); return;
+    case K_X:      layer_hide(a); return;
+
+    case K_7: app_file_open(a, FILE_SAVE); return;
+    case K_8: app_file_open(a, FILE_LOAD); return;
+    case K_9: app_file_open(a, FILE_BMP); return;
+
+    case K_0:
+        a->menu_open = !a->menu_open;
+        set_status(a, a->menu_open ? "MENU" : "MENU OFF");
+        break;
+    case K_CLEAR:
+        a->menu_open = 1;          /* the power switch lives in the menu */
+        set_status(a, "MENU");
+        break;
+    default:
+        return;
+    }
+    app_mark_full(a);
+}
+
+/* --------------------------------------------------------------- touches */
 
 static void touch_main(cp_app *a, int sx, int sy, int phase)
 {
     int cx, cy;
 
-    if (phase == KEYDIR_DOWN && sy >= VIEW_H) {
-        int btn = ui_bar_button(sx, sy);
-        int slot = ui_bar_swatch(sx, sy);
-
-        if (btn == BTN_PEN)   { a->tool = TOOL_PENCIL; set_status(a, "PENCIL"); }
-        else if (btn == BTN_ERASE) { a->tool = TOOL_ERASER; set_status(a, "ERASER"); }
-        else if (btn == BTN_FILL)  { a->tool = TOOL_FILL;   set_status(a, "FILL"); }
-        else if (btn == BTN_PICK)  { a->tool = TOOL_PICK;   set_status(a, "PICK"); }
-        else if (btn == BTN_PAN)   { a->tool = TOOL_PAN;    set_status(a, "PAN"); }
-        else if (btn == BTN_BRUSH) { app_brush_open(a); }
-        else if (btn == BTN_COLOR) { app_color_open(a); }
-        else if (slot >= 0) {
-            if (slot < CP_PAL)
-                palette_select(&a->pal, a->pal.pal[slot]);   /* select only */
-            else if (slot - CP_PAL < a->pal.n_recent)
-                palette_select(&a->pal, a->pal.recent[slot - CP_PAL]);
-            set_status(a, "COLOR");
+    if (sy >= VIEW_H) {
+        if (phase != KEYDIR_DOWN)
+            return;
+        {
+            int btn = ui_bar_button(sx, sy);
+            int slot = ui_bar_swatch(sx, sy);
+            if (slot >= 0) {
+                palette_select(&a->pal, slot);
+                set_status(a, "COLOR");
+                app_mark_full(a);
+                return;
+            }
+            if (btn < 0)
+                return;
+            switch (btn) {
+            case BTN_PEN:   app_tool_select(a, TOOL_PENCIL); return;
+            case BTN_ERASE: app_tool_select(a, TOOL_ERASER); return;
+            case BTN_FILL:  app_tool_select(a, TOOL_FILL);   return;
+            case BTN_PICK:  app_tool_select(a, TOOL_PICK);   return;
+            case BTN_SEL:   app_tool_select(a, TOOL_SELECT); return;
+            case BTN_PAN:   app_tool_select(a, TOOL_PAN);    return;
+            case BTN_BRUSH: app_brush_open(a); return;
+            case BTN_COLOR: app_color_open(a); return;
+            default: return;
+            }
         }
-        a->dirty = 1;
-        return;
     }
 
-    if (sy >= VIEW_H)
-        return;
+    if (phase == KEYDIR_DOWN) {
+        int act = ui_menu_hit(a, sx, sy);
+        if (act != MI_NONE) {
+            menu_action(a, act);
+            return;
+        }
+        if (a->sel_state != SEL_NONE) {
+            int sact = ui_sel_hit(sx, sy);
+            if (sact != SB_NONE) {
+                app_sel_bar(a, sact);
+                return;
+            }
+        }
+    }
 
     ui_screen_to_canvas(a, sx, sy, &cx, &cy);
 
     if (a->tool == TOOL_PAN) {
         if (phase == KEYDIR_DOWN) {
-            a->last_sx = sx;
-            a->last_sy = sy;
-            a->drawing = 1;
-        } else if (a->drawing) {
-            a->pan_x -= sx - a->last_sx;
-            a->pan_y -= sy - a->last_sy;
-            a->last_sx = sx;
-            a->last_sy = sy;
+            a->sel_drag = 1;
+            a->sel_grab_x = sx;
+            a->sel_grab_y = sy;
+            a->pan_gx = sx;
+            a->pan_gy = sy;
+        } else if (a->sel_drag) {
+            a->pan_x -= sx - a->pan_gx;
+            a->pan_y -= sy - a->pan_gy;
+            a->pan_gx = sx;
+            a->pan_gy = sy;
             clamp_pan(a);
-            if (phase == KEYDIR_UP)
-                a->drawing = 0;
+            a->maps_dirty = 1;
+            ptr_to_center(a);
+            if (phase == KEYDIR_UP) {
+                if (abs(sx - a->sel_grab_x) < 3 && abs(sy - a->sel_grab_y) < 3) {
+                    /* a tap puts the zoom pointer where you touched */
+                    a->ptr_x = clamp_int(cx, 0, CP_W - 1);
+                    a->ptr_y = clamp_int(cy, 0, CP_H - 1);
+                    set_status(a, "ZOOM POINTER");
+                }
+                a->sel_drag = 0;
+            }
+            app_mark_full(a);
         }
-        a->dirty = 1;
+        return;
+    }
+
+    if (a->tool == TOOL_SELECT) {
+        if (phase == KEYDIR_DOWN) {
+            if ((a->sel_state == SEL_READY || a->sel_state == SEL_FLOAT) &&
+                cx >= a->sel_x0 && cx < a->sel_x1 &&
+                cy >= a->sel_y0 && cy < a->sel_y1) {
+                if (a->sel_state != SEL_FLOAT)
+                    sel_lift(a, cx, cy);
+                a->sel_drag = 2;
+                a->sel_grab_x = cx;
+                a->sel_grab_y = cy;
+            } else {
+                a->sel_state = SEL_BAND;
+                a->sel_drag = 1;
+                a->sel_x0 = clamp_int(cx, 0, CP_W - 1);
+                a->sel_y0 = clamp_int(cy, 0, CP_H - 1);
+                a->sel_x1 = a->sel_x0 + 1;
+                a->sel_y1 = a->sel_y0 + 1;
+                a->sel_grab_x = cx;
+                a->sel_grab_y = cy;
+                app_mark_full(a);
+            }
+            return;
+        }
+        if (phase == KEYDIR_HELD) {
+            if (a->sel_drag == 1) {
+                sel_norm(a, a->sel_grab_x, a->sel_grab_y, cx, cy);
+                app_mark_full(a);
+            } else if (a->sel_drag == 2) {
+                int nx = a->clip_ox + (cx - a->sel_grab_x);
+                int ny = a->clip_oy + (cy - a->sel_grab_y);
+                a->sel_grab_x = cx;
+                a->sel_grab_y = cy;
+                nx = clamp_int(nx, -a->clip_w + 1, CP_W - 1);
+                ny = clamp_int(ny, -a->clip_h + 1, CP_H - 1);
+                sel_move_to(a, nx, ny);
+            }
+            return;
+        }
+        if (phase == KEYDIR_UP) {
+            if (a->sel_drag == 1) {
+                sel_norm(a, a->sel_grab_x, a->sel_grab_y, cx, cy);
+                a->sel_state = SEL_READY;
+                a->sel_drag = 0;
+                set_status(a, "SELECTED");
+            } else if (a->sel_drag == 2) {
+                a->sel_drag = 0;
+                /* keep the marquee on the dropped block */
+                a->sel_x0 = a->clip_ox;
+                a->sel_y0 = a->clip_oy;
+                a->sel_x1 = a->clip_ox + a->clip_w;
+                a->sel_y1 = a->clip_oy + a->clip_h;
+            }
+            app_mark_full(a);
+            return;
+        }
         return;
     }
 
     if (cx < 0 || cx >= CP_W || cy < 0 || cy >= CP_H) {
         if (a->tool == TOOL_PICK || a->tool == TOOL_FILL ||
-            phase == KEYDIR_DOWN || phase == KEYDIR_UP) {
-            a->drawing = 0;
+            phase == KEYDIR_DOWN || phase == KEYDIR_UP)
             return;
-        }
         cx = clamp_int(cx, 0, CP_W - 1);
         cy = clamp_int(cy, 0, CP_H - 1);
     }
 
     if (a->tool == TOOL_PICK) {
         if (phase == KEYDIR_DOWN) {
-            if (a->vis[0] && a->cv.l[0].msk[cy * CP_W + cx]) {
-                palette_use(&a->pal, a->cv.l[0].col[cy * CP_W + cx]);
-                set_status(a, "PICKED");
-            } else if (a->vis[1] && a->cv.l[1].msk[cy * CP_W + cx]) {
-                palette_use(&a->pal, a->cv.l[1].col[cy * CP_W + cx]);
-                set_status(a, "PICKED");
+            int l;
+            for (l = CP_LAYERS - 1; l >= 0; l--) {
+                if (!a->vis[l])
+                    continue;
+                if (canvas_alpha_at(&a->cv, l, cx, cy) > 0) {
+                    palette_store(&a->pal, canvas_get(&a->cv, l, cx, cy), ALPHA_OPAQUE);
+                    set_status(a, "PICKED");
+                    app_mark_full(a);
+                    return;
+                }
             }
-            a->dirty = 1;
+            set_status(a, "PICK EMPTY");
+            app_mark_full(a);
         }
         return;
     }
 
     if (a->tool == TOOL_FILL) {
         if (phase == KEYDIR_DOWN) {
+            const cp_color *c = cur_col(a);
+            int al = c->a ? ALPHA_OPAQUE : 0;
             cp_layer *L = &a->cv.l[a->cv.active];
             size_t i = (size_t)cy * CP_W + cx;
-            if (L->msk[i] == 0xFF && L->col[i] == a->pal.cur) {
-                set_status(a, "FILL SAME");      /* nothing to do */
-                a->dirty = 1;
+            if (!a->vis[a->cv.active]) {
+                set_status(a, "LAYER HIDDEN");
+                app_mark_full(a);
                 return;
             }
-            undo_push(&a->undo, &a->cv);
-            tool_fill(&a->cv, a->pal.cur, cx, cy);
+            if (L->a[i] == al && (al == 0 || L->col[i] == c->col)) {
+                set_status(a, "FILL SAME");     /* nothing to do */
+                app_mark_full(a);
+                return;
+            }
+            undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
+            tool_fill(&a->cv, a->cv.active, c->col, al, cx, cy);
             set_status(a, "FILLED");
-            a->dirty = 1;
+            app_invalidate_all(a);
         }
         return;
     }
 
     if (phase == KEYDIR_DOWN) {
+        if (!a->vis[a->cv.active] && !a->vis[1 - a->cv.active])
+            a->vis[a->cv.active] = 1;
         stroke_begin(a, cx, cy);
-        a->dirty = 1;
+        traj_push(a, cx, cy);
     } else if (a->drawing && (phase == KEYDIR_HELD || phase == KEYDIR_UP)) {
-        stroke_extend(a, cx, cy);
-        a->dirty = 1;
+        traj_push(a, cx, cy);
+        if (phase == KEYDIR_UP)
+            a->stroke_ended = 1;
     }
     if (phase == KEYDIR_UP)
         a->drawing = 0;
@@ -820,23 +1545,26 @@ void app_event(cp_app *a, const cp_event *ev)
     }
 
     if (ev->type == EV_KEY) {
-        if (ev->dir == KEYDIR_DOWN)
+        if (ev->dir == KEYDIR_DOWN) {
             main_key(a, ev->key);
+            if (key_repeatable(ev->key)) {
+                a->rep_key = ev->key;
+                a->rep_ticks = 0;
+            }
+        } else if (ev->dir == KEYDIR_UP) {
+            if (a->rep_key == ev->key)
+                a->rep_key = -1;
+        }
         return;
     }
     if (ev->type != EV_TOUCH)
         return;
 
-    if (a->help) {
-        a->help = 0;
-        a->dirty = 1;
-    }
     if (ev->dir == KEYDIR_DOWN) {
+        a->rep_key = -1;
         touch_main(a, ev->x, ev->y, KEYDIR_DOWN);
         return;
     }
-    if (ev->y >= VIEW_H)
-        return;
     if (ev->dir == KEYDIR_HELD)
         touch_main(a, ev->x, ev->y, KEYDIR_HELD);
     else if (ev->dir == KEYDIR_UP)
@@ -847,15 +1575,28 @@ void app_event(cp_app *a, const cp_event *ev)
 
 void app_render_only(cp_app *a)
 {
+    if (a->comp_dirty) {
+        canvas_composite_rect(&a->cv, a->vis, a->cache, a->cx0, a->cy0, a->cx1, a->cy1);
+        a->comp_dirty = 0;
+    }
+    if (a->maps_dirty)
+        update_maps(a);
     ui_render(a);
 }
 
 void app_render(cp_app *a)
 {
+    if (a->comp_dirty) {
+        canvas_composite_rect(&a->cv, a->vis, a->cache, a->cx0, a->cy0, a->cx1, a->cy1);
+        a->comp_dirty = 0;
+    }
+    if (a->maps_dirty)
+        update_maps(a);
+
     if (a->full_dirty || !a->rect_valid)
         ui_render(a);
     else
-        ui_render_view_rect(a, a->rx0, a->ry0, a->rx1, a->ry1);
+        ui_render_rect(a, a->rx0, a->ry0, a->rx1, a->ry1);
 
     plat_present();
     a->dirty = 0;

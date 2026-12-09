@@ -1,8 +1,16 @@
-/* core.c - canvas, undo stack, palette and drawing primitives */
+/* core.c - canvas (alpha layers), undo stack, palette and drawing primitives */
 #include <stdlib.h>
 #include <string.h>
 
 #include "core.h"
+
+/* --------------------------------------------------------------- helpers */
+
+/* exact x/255 for 0 <= x <= 65535 */
+static inline int div255(int x)
+{
+    return (x + 1 + (x >> 8)) >> 8;
+}
 
 /* ---------------------------------------------------------------- canvas */
 
@@ -12,15 +20,15 @@ int canvas_init(cp_canvas *c)
     memset(c, 0, sizeof(*c));
     for (i = 0; i < CP_LAYERS; i++) {
         c->l[i].col = (uint16_t *)malloc((size_t)CP_W * CP_H * sizeof(uint16_t));
-        c->l[i].msk = (uint8_t *)calloc((size_t)CP_W * CP_H, 1);
-        if (!c->l[i].col || !c->l[i].msk) {
+        c->l[i].a = (uint8_t *)calloc((size_t)CP_W * CP_H, 1);
+        if (!c->l[i].col || !c->l[i].a) {
             canvas_dispose(c);
             return -1;
         }
     }
     c->active = 0;
-    canvas_clear(c, 0, BG_COLOR);   /* paper layer */
-    canvas_blank(c, 1);             /* empty transparent layer */
+    canvas_clear(c, 0, BG_COLOR);   /* layer 1 = the paper */
+    canvas_blank(c, 1);             /* layer 2 starts empty  */
     return 0;
 }
 
@@ -29,9 +37,9 @@ void canvas_dispose(cp_canvas *c)
     int i;
     for (i = 0; i < CP_LAYERS; i++) {
         free(c->l[i].col);
-        free(c->l[i].msk);
+        free(c->l[i].a);
         c->l[i].col = NULL;
-        c->l[i].msk = NULL;
+        c->l[i].a = NULL;
     }
 }
 
@@ -45,37 +53,34 @@ void canvas_clear(cp_canvas *c, int layer, uint16_t color)
     n = (size_t)CP_W * CP_H;
     while (n--) {
         L->col[n] = color;
-        L->msk[n] = 0xFF;
+        L->a[n] = ALPHA_OPAQUE;
     }
 }
 
 void canvas_blank(cp_canvas *c, int layer)
 {
     cp_layer *L;
-    size_t n;
     if (layer < 0 || layer >= CP_LAYERS)
         return;
     L = &c->l[layer];
-    n = (size_t)CP_W * CP_H;
-    while (n--) {
-        L->col[n] = 0;
-        L->msk[n] = 0;
-    }
+    memset(L->a, 0, (size_t)CP_W * CP_H);
 }
 
 void canvas_set(cp_canvas *c, int layer, int x, int y, uint16_t color)
 {
     cp_layer *L;
+    size_t i;
     if (layer < 0 || layer >= CP_LAYERS)
         return;
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
     L = &c->l[layer];
-    L->col[y * CP_W + x] = color;
-    L->msk[y * CP_W + x] = 0xFF;
+    i = (size_t)y * CP_W + x;
+    L->col[i] = color;
+    L->a[i] = ALPHA_OPAQUE;
 }
 
-void canvas_unset(cp_canvas *c, int layer, int x, int y)
+void canvas_erase(cp_canvas *c, int layer, int x, int y)
 {
     cp_layer *L;
     if (layer < 0 || layer >= CP_LAYERS)
@@ -83,7 +88,7 @@ void canvas_unset(cp_canvas *c, int layer, int x, int y)
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
     L = &c->l[layer];
-    L->msk[y * CP_W + x] = 0;
+    L->a[(size_t)y * CP_W + x] = 0;
 }
 
 uint16_t canvas_get(const cp_canvas *c, int layer, int x, int y)
@@ -92,106 +97,221 @@ uint16_t canvas_get(const cp_canvas *c, int layer, int x, int y)
         return 0;
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return 0;
-    return c->l[layer].col[y * CP_W + x];
+    return c->l[layer].col[(size_t)y * CP_W + x];
 }
 
-int canvas_visible(const cp_canvas *c, int layer, int x, int y)
+int canvas_alpha_at(const cp_canvas *c, int layer, int x, int y)
 {
     if (layer < 0 || layer >= CP_LAYERS)
         return 0;
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return 0;
-    return c->l[layer].msk[y * CP_W + x] != 0;
+    return c->l[layer].a[(size_t)y * CP_W + x];
+}
+
+int canvas_visible(const cp_canvas *c, int layer, int x, int y)
+{
+    return canvas_alpha_at(c, layer, x, y) > 0;
+}
+
+void canvas_over(uint16_t sc, int cov, uint16_t dc, int da,
+                 uint16_t *out_c, uint8_t *out_a)
+{
+    if (cov <= 0) {
+        *out_c = dc;
+        *out_a = (uint8_t)(da < 0 ? 0 : (da > 255 ? 255 : da));
+        return;
+    }
+    if (cov >= 255) {
+        *out_c = sc;
+        *out_a = ALPHA_OPAQUE;
+        return;
+    }
+    if (da <= 0) {
+        *out_c = sc;
+        *out_a = (uint8_t)cov;
+        return;
+    }
+    {
+        int ia = 255 - cov;
+        int r = div255((((sc >> 11) & 0x1F) * cov) + (((dc >> 11) & 0x1F) * ia));
+        int g = div255((((sc >> 5) & 0x3F) * cov) + (((dc >> 5) & 0x3F) * ia));
+        int b = div255(((sc & 0x1F) * cov) + ((dc & 0x1F) * ia));
+        int na = da + div255(da * ia);
+        if (na > 255)
+            na = 255;
+        *out_c = (uint16_t)((r << 11) | (g << 5) | b);
+        *out_a = (uint8_t)na;
+    }
 }
 
 uint16_t canvas_composite(const cp_canvas *c, const int *vis, int x, int y)
 {
     int i;
-    uint16_t col = BG_COLOR;
+    uint16_t out = BG_COLOR;
+
+    if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+        return BG_COLOR;
     for (i = 0; i < CP_LAYERS; i++) {
+        const cp_layer *L = &c->l[i];
+        size_t k = (size_t)y * CP_W + x;
+        int a;
         if (!vis[i])
             continue;
-        if (canvas_visible(c, i, x, y))
-            col = c->l[i].col[y * CP_W + x];
+        a = L->a[k];
+        if (a == 0)
+            continue;
+        if (a == ALPHA_OPAQUE) {
+            out = L->col[k];
+            continue;
+        }
+        {
+            uint16_t cc;
+            uint8_t aa;
+            canvas_over(L->col[k], a, out, 255, &cc, &aa);
+            out = cc;
+        }
     }
-    return col;
+    return out;
 }
 
-void canvas_blend(cp_canvas *c, int layer, int x, int y, uint16_t color, int alpha)
+void canvas_composite_rect(const cp_canvas *c, const int *vis, uint16_t *dst,
+                           int x0, int y0, int x1, int y1)
 {
-    cp_layer *L;
-    size_t i;
-    uint16_t d;
-    int dr, dg, db, sr, sg, sb, r, g, b;
+    int x, y, i;
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * CP_W;
+        for (x = x0; x < x1; x++) {
+            uint16_t out = BG_COLOR;
+            size_t k = row + x;
+            for (i = 0; i < CP_LAYERS; i++) {
+                const cp_layer *L = &c->l[i];
+                int a;
+                if (!vis[i])
+                    continue;
+                a = L->a[k];
+                if (a == 0)
+                    continue;
+                if (a == ALPHA_OPAQUE) {
+                    out = L->col[k];
+                    continue;
+                }
+                {
+                    uint16_t cc;
+                    uint8_t aa;
+                    canvas_over(L->col[k], a, out, 255, &cc, &aa);
+                    out = cc;
+                }
+            }
+            dst[k] = out;
+        }
+    }
+}
+
+void canvas_read_rect(const cp_canvas *c, int layer, int x, int y, int w, int h,
+                      uint16_t *col, uint8_t *a)
+{
+    int j;
+    const cp_layer *L;
 
     if (layer < 0 || layer >= CP_LAYERS)
         return;
-    if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+    L = &c->l[layer];
+    for (j = 0; j < h; j++) {
+        int sy = y + j;
+        int jj;
+        if (sy < 0 || sy >= CP_H)
+            continue;
+        for (jj = 0; jj < w; jj++) {
+            int sx = x + jj;
+            size_t di = (size_t)j * w + jj;
+            if (sx < 0 || sx >= CP_W) {
+                col[di] = 0;
+                a[di] = 0;
+                continue;
+            }
+            col[di] = L->col[(size_t)sy * CP_W + sx];
+            a[di] = L->a[(size_t)sy * CP_W + sx];
+        }
+    }
+}
+
+void canvas_write_rect(cp_canvas *c, int layer, int x, int y, int w, int h,
+                       const uint16_t *col, const uint8_t *a)
+{
+    int j, jj;
+    cp_layer *L;
+
+    if (layer < 0 || layer >= CP_LAYERS)
         return;
     L = &c->l[layer];
-    i = (size_t)y * CP_W + x;
-    if (!L->msk[i] || alpha >= 255) {
-        L->col[i] = color;
-        L->msk[i] = 0xFF;
-        return;
+    for (j = 0; j < h; j++) {
+        int sy = y + j;
+        if (sy < 0 || sy >= CP_H)
+            continue;
+        for (jj = 0; jj < w; jj++) {
+            int sx = x + jj;
+            size_t di = (size_t)j * w + jj;
+            if (sx < 0 || sx >= CP_W)
+                continue;
+            L->col[(size_t)sy * CP_W + sx] = col[di];
+            L->a[(size_t)sy * CP_W + sx] = a[di];
+        }
     }
-    if (alpha <= 0)
+}
+
+void canvas_clear_rect(cp_canvas *c, int layer, int x0, int y0, int x1, int y1)
+{
+    cp_layer *L;
+    int x, y;
+
+    if (layer < 0 || layer >= CP_LAYERS)
         return;
-
-    d = L->col[i];
-    dr = (d >> 11) & 0x1F;
-    dg = (d >> 5) & 0x3F;
-    db = d & 0x1F;
-    sr = (color >> 11) & 0x1F;
-    sg = (color >> 5) & 0x3F;
-    sb = color & 0x1F;
-
-    r = (sr * alpha + dr * (255 - alpha)) / 255;
-    g = (sg * alpha + dg * (255 - alpha)) / 255;
-    b = (sb * alpha + db * (255 - alpha)) / 255;
-    L->col[i] = (uint16_t)((r << 11) | (g << 5) | b);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+    L = &c->l[layer];
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++)
+            L->a[(size_t)y * CP_W + x] = 0;
 }
 
 /* ------------------------------------------------------------------ undo */
 
 static void step_free(cp_undo_step *st)
 {
-    free(st->snap.col);
-    free(st->snap.msk);
-    st->snap.col = NULL;
-    st->snap.msk = NULL;
-    st->valid = 0;
-}
-
-static int step_snap(cp_undo_step *st, const cp_canvas *c, int layer)
-{
-    size_t n = (size_t)CP_W * CP_H;
-
-    st->snap.col = (uint16_t *)malloc(n * sizeof(uint16_t));
-    st->snap.msk = (uint8_t *)malloc(n);
-    st->layer = layer;
-    st->valid = 0;
-    if (!st->snap.col || !st->snap.msk) {
-        step_free(st);
-        return -1;
+    int i;
+    for (i = 0; i < st->n; i++) {
+        free(st->s[i].col);
+        free(st->s[i].a);
+        st->s[i].col = NULL;
+        st->s[i].a = NULL;
     }
-    memcpy(st->snap.col, c->l[layer].col, n * sizeof(uint16_t));
-    memcpy(st->snap.msk, c->l[layer].msk, n);
-    st->valid = 1;
-    return 0;
-}
-
-static void step_restore(const cp_undo_step *st, cp_canvas *c)
-{
-    size_t n = (size_t)CP_W * CP_H;
-
-    memcpy(c->l[st->layer].col, st->snap.col, n * sizeof(uint16_t));
-    memcpy(c->l[st->layer].msk, st->snap.msk, n);
+    st->n = 0;
 }
 
 int undo_init(cp_undo *u)
 {
     memset(u, 0, sizeof(*u));
+    u->pre.col = (uint16_t *)malloc((size_t)CP_W * CP_H * sizeof(uint16_t));
+    u->pre.a = (uint8_t *)malloc((size_t)CP_W * CP_H);
+    if (!u->pre.col || !u->pre.a) {
+        free(u->pre.col);
+        free(u->pre.a);
+        u->pre.col = NULL;
+        u->pre.a = NULL;
+        return -1;
+    }
+    u->pre_layer = -1;
     return 0;
 }
 
@@ -199,78 +319,238 @@ void undo_dispose(cp_undo *u)
 {
     int i;
     for (i = 0; i < UNDO_MAX_STEPS; i++) {
-        step_free(&u->s[i]);
+        step_free(&u->u[i]);
         step_free(&u->r[i]);
     }
     u->n = 0;
     u->nr = 0;
+    free(u->pre.col);
+    free(u->pre.a);
+    u->pre.col = NULL;
+    u->pre.a = NULL;
+    u->pre_valid = 0;
 }
 
-void undo_push(cp_undo *u, const cp_canvas *c)
+/* clip a rectangle to the canvas; returns 0 when it is empty */
+static int clip_rect(int *x0, int *y0, int *x1, int *y1)
 {
-    while (u->nr > 0)
-        step_free(&u->r[--u->nr]);     /* a new edit drops the redo branch */
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+    if (*x1 > CP_W) *x1 = CP_W;
+    if (*y1 > CP_H) *y1 = CP_H;
+    return (*x0 < *x1 && *y0 < *y1);
+}
 
+static int snap_take(cp_snap *sn, const cp_layer *src, int layer,
+                     int x0, int y0, int x1, int y1)
+{
+    int w, h, y;
+
+    if (!clip_rect(&x0, &y0, &x1, &y1))
+        return -1;
+    w = x1 - x0;
+    h = y1 - y0;
+    sn->col = (uint16_t *)malloc((size_t)w * h * sizeof(uint16_t));
+    sn->a = (uint8_t *)malloc((size_t)w * h);
+    sn->layer = layer;
+    sn->x0 = x0; sn->y0 = y0; sn->x1 = x1; sn->y1 = y1;
+    if (!sn->col || !sn->a) {
+        free(sn->col);
+        free(sn->a);
+        sn->col = NULL;
+        sn->a = NULL;
+        return -1;
+    }
+    for (y = 0; y < h; y++) {
+        size_t si = (size_t)(y0 + y) * CP_W + x0;
+        size_t di = (size_t)y * w;
+        memcpy(sn->col + di, src->col + si, (size_t)w * sizeof(uint16_t));
+        memcpy(sn->a + di, src->a + si, (size_t)w);
+    }
+    return 0;
+}
+
+static void snap_put(const cp_snap *sn, cp_layer *dst)
+{
+    int w, h, y;
+
+    if (!sn->col || !sn->a)
+        return;
+    w = sn->x1 - sn->x0;
+    h = sn->y1 - sn->y0;
+    for (y = 0; y < h; y++) {
+        size_t di = (size_t)(sn->y0 + y) * CP_W + sn->x0;
+        size_t si = (size_t)y * w;
+        memcpy(dst->col + di, sn->col + si, (size_t)w * sizeof(uint16_t));
+        memcpy(dst->a + di, sn->a + si, (size_t)w);
+    }
+}
+
+void undo_begin(cp_undo *u, const cp_canvas *c)
+{
+    size_t n = (size_t)CP_W * CP_H;
+
+    u->pre_valid = 0;
+    u->pre_x0 = CP_W; u->pre_y0 = CP_H;
+    u->pre_x1 = 0;    u->pre_y1 = 0;
+    if (!u->pre.col || !u->pre.a)
+        return;
+    u->pre_layer = c->active;
+    memcpy(u->pre.col, c->l[c->active].col, n * sizeof(uint16_t));
+    memcpy(u->pre.a, c->l[c->active].a, n);
+    u->pre_valid = 1;
+}
+
+void undo_touch(cp_undo *u, int x0, int y0, int x1, int y1)
+{
+    if (!u->pre_valid)
+        return;
+    if (x0 < u->pre_x0) u->pre_x0 = x0;
+    if (y0 < u->pre_y0) u->pre_y0 = y0;
+    if (x1 > u->pre_x1) u->pre_x1 = x1;
+    if (y1 > u->pre_y1) u->pre_y1 = y1;
+}
+
+static void push_step(cp_undo *u, cp_undo_step *st)
+{
+    if (st->n == 0)
+        return;
+    while (u->nr > 0)
+        step_free(&u->r[--u->nr]);       /* a new edit drops the redo branch */
     if (u->n == UNDO_MAX_STEPS) {
-        step_free(&u->s[0]);
-        memmove(&u->s[0], &u->s[1], (UNDO_MAX_STEPS - 1) * sizeof(u->s[0]));
+        step_free(&u->u[0]);
+        memmove(&u->u[0], &u->u[1], (UNDO_MAX_STEPS - 1) * sizeof(u->u[0]));
         u->n--;
     }
-    if (step_snap(&u->s[u->n], c, c->active) == 0) {
-        u->n++;
-        u->age++;
+    u->u[u->n] = *st;
+    u->n++;
+    u->age++;
+    st->n = 0;
+}
+
+void undo_commit(cp_undo *u, const cp_canvas *c)
+{
+    cp_undo_step st;
+    int x0, y0, x1, y1;
+
+    (void)c;
+    st.n = 0;
+    if (!u->pre_valid) {
+        return;
     }
+    x0 = u->pre_x0; y0 = u->pre_y0;
+    x1 = u->pre_x1; y1 = u->pre_y1;
+    u->pre_valid = 0;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    if (snap_take(&st.s[0], &u->pre, u->pre_layer, x0, y0, x1, y1) != 0) {
+        st.n = 0;
+        return;
+    }
+    st.n = 1;
+    push_step(u, &st);
+}
+
+void undo_abort(cp_undo *u)
+{
+    u->pre_valid = 0;
+}
+
+void undo_push_rect(cp_undo *u, const cp_canvas *c, int layer,
+                    int x0, int y0, int x1, int y1)
+{
+    cp_undo_step st;
+
+    st.n = 0;
+    if (layer < 0 || layer >= CP_LAYERS)
+        return;
+    if (snap_take(&st.s[0], &c->l[layer], layer, x0, y0, x1, y1) != 0)
+        return;
+    st.n = 1;
+    push_step(u, &st);
+}
+
+void undo_push_both(cp_undo *u, const cp_canvas *c)
+{
+    cp_undo_step st;
+    int i;
+
+    st.n = 0;
+    for (i = 0; i < CP_LAYERS; i++) {
+        if (snap_take(&st.s[st.n], &c->l[i], i, 0, 0, CP_W, CP_H) != 0)
+            break;
+        st.n++;
+    }
+    if (st.n > 0)
+        push_step(u, &st);
 }
 
 int undo_pop(cp_undo *u, cp_canvas *c)
 {
-    cp_undo_step *st;
+    cp_undo_step st;
+    cp_undo_step redo;
+    int i;
 
     if (u->n <= 0)
         return 0;
-    st = &u->s[u->n - 1];
-    if (!st->valid) {
-        u->n--;
-        return 0;
-    }
-
-    /* remember the current state so redo can come back to it */
-    if (u->nr == UNDO_MAX_STEPS) {
-        step_free(&u->r[0]);
-        memmove(&u->r[0], &u->r[1], (UNDO_MAX_STEPS - 1) * sizeof(u->r[0]));
-        u->nr--;
-    }
-    if (step_snap(&u->r[u->nr], c, st->layer) == 0)
-        u->nr++;
-
-    step_restore(st, c);
-    step_free(st);
+    st = u->u[u->n - 1];
+    memset(&u->u[u->n - 1], 0, sizeof(u->u[0]));
     u->n--;
+
+    redo.n = 0;
+    for (i = 0; i < st.n; i++) {
+        if (snap_take(&redo.s[redo.n], &c->l[st.s[i].layer], st.s[i].layer,
+                      st.s[i].x0, st.s[i].y0, st.s[i].x1, st.s[i].y1) == 0)
+            redo.n++;
+    }
+    if (redo.n > 0) {
+        if (u->nr == UNDO_MAX_STEPS) {
+            step_free(&u->r[0]);
+            memmove(&u->r[0], &u->r[1], (UNDO_MAX_STEPS - 1) * sizeof(u->r[0]));
+            u->nr--;
+        }
+        u->r[u->nr] = redo;
+        u->nr++;
+    }
+
+    for (i = 0; i < st.n; i++)
+        snap_put(&st.s[i], &c->l[st.s[i].layer]);
+    step_free(&st);
     return 1;
 }
 
 int redo_pop(cp_undo *u, cp_canvas *c)
 {
-    cp_undo_step *st;
+    cp_undo_step st;
+    cp_undo_step undo;
+    int i;
 
     if (u->nr <= 0)
         return 0;
-    st = &u->r[u->nr - 1];
-    if (!st->valid) {
-        u->nr--;
-        return 0;
-    }
-    if (u->n == UNDO_MAX_STEPS) {
-        step_free(&u->s[0]);
-        memmove(&u->s[0], &u->s[1], (UNDO_MAX_STEPS - 1) * sizeof(u->s[0]));
-        u->n--;
-    }
-    if (step_snap(&u->s[u->n], c, st->layer) == 0)
-        u->n++;
-
-    step_restore(st, c);
-    step_free(st);
+    st = u->r[u->nr - 1];
+    memset(&u->r[u->nr - 1], 0, sizeof(u->r[0]));
     u->nr--;
+
+    undo.n = 0;
+    for (i = 0; i < st.n; i++) {
+        if (snap_take(&undo.s[undo.n], &c->l[st.s[i].layer], st.s[i].layer,
+                      st.s[i].x0, st.s[i].y0, st.s[i].x1, st.s[i].y1) == 0)
+            undo.n++;
+    }
+    if (undo.n > 0) {
+        if (u->n == UNDO_MAX_STEPS) {
+            step_free(&u->u[0]);
+            memmove(&u->u[0], &u->u[1], (UNDO_MAX_STEPS - 1) * sizeof(u->u[0]));
+            u->n--;
+        }
+        u->u[u->n] = undo;
+        u->n++;
+        u->age++;
+    }
+
+    for (i = 0; i < st.n; i++)
+        snap_put(&st.s[i], &c->l[st.s[i].layer]);
+    step_free(&st);
     return 1;
 }
 
@@ -279,81 +559,107 @@ int redo_pop(cp_undo *u, cp_canvas *c)
 void palette_reset(cp_palette *p)
 {
     /* 5-bit channels (0..31), i.e. RGB555 expanded into RGB565 */
-    static const uint16_t pal[CP_PAL] = {
-        0x0000, /* black     0,0,0      */
-        0xFFDF, /* white     31,31,31  */
-        0xF800, /* red       31,0,0    */
-        0x07C0, /* green     0,31,0    */
-        0x001F, /* blue      0,0,31    */
-        0xFFC0, /* yellow    31,31,0   */
-        0x07DF, /* cyan      0,31,31   */
-        0xF81F  /* magenta   31,0,31   */
+    static const uint16_t def[CP_SLOTS] = {
+        0x0000, /* black       */
+        0xFFDF, /* white       */
+        0x0000, /* transparent (alpha 0) */
+        0xF800, /* red         */
+        0x07C0, /* green       */
+        0x001F, /* blue        */
+        0xFFC0, /* yellow      */
+        0x07DF, /* cyan        */
+        0xF81F, /* magenta     */
+        0x8410, /* grey 50%    */
+        0x4208, /* grey 25%    */
+        0xFFFF, /* spare       */
+        0xFFFF,
+        0xFFFF,
+        0xFFFF,
+        0xFFFF
     };
     int i;
+
     memset(p, 0, sizeof(*p));
-    for (i = 0; i < CP_PAL; i++)
-        p->pal[i] = pal[i];
-    for (i = 0; i < CP_RECENT; i++)
-        p->recent[i] = 0;
-    p->n_recent = 0;
-    p->cur = pal[0];
-}
-
-void palette_select(cp_palette *p, uint16_t color)
-{
-    p->cur = color;
-}
-
-void palette_use(cp_palette *p, uint16_t color)
-{
-    palette_select(p, color);
-    palette_recent_push(p, color);
-}
-
-void palette_recent_push(cp_palette *p, uint16_t color)
-{
-    int i, found = -1;
-
-    for (i = 0; i < p->n_recent; i++) {
-        if (p->recent[i] == color) {
-            found = i;
-            break;
-        }
+    for (i = 0; i < CP_SLOTS; i++) {
+        p->slot[i].col = def[i];
+        p->slot[i].a = ALPHA_OPAQUE;
     }
-    if (found == 0)
-        return;                 /* already the newest */
-    if (found > 0) {            /* move to front */
-        memmove(&p->recent[1], &p->recent[0], (size_t)found * sizeof(uint16_t));
-        p->recent[0] = color;
+    p->slot[2].a = 0;             /* transparent */
+    p->cur = 0;
+    p->edit = PAL_FIXED;          /* first user slot */
+}
+
+const cp_color *palette_cur(const cp_palette *p)
+{
+    int i = p->cur;
+    if (i < 0 || i >= CP_SLOTS)
+        i = 0;
+    return &p->slot[i];
+}
+
+int palette_is_user(const cp_palette *p, int slot)
+{
+    (void)p;
+    return slot >= PAL_FIXED && slot < CP_SLOTS;
+}
+
+void palette_select(cp_palette *p, int slot)
+{
+    if (slot < 0 || slot >= CP_SLOTS)
         return;
+    p->cur = slot;
+    if (palette_is_user(p, slot))
+        p->edit = slot;
+}
+
+void palette_store(cp_palette *p, uint16_t color, int alpha)
+{
+    int slot = p->edit;
+
+    if (!palette_is_user(p, slot)) {
+        slot = PAL_FIXED;
+        p->edit = slot;
     }
-    for (i = CP_RECENT - 1; i > 0; i--)
-        p->recent[i] = p->recent[i - 1];
-    p->recent[0] = color;
-    if (p->n_recent < CP_RECENT)
-        p->n_recent++;
+    p->slot[slot].col = color;
+    p->slot[slot].a = (uint8_t)(alpha <= 0 ? 0 : (alpha >= 255 ? 255 : alpha));
+    p->cur = slot;
 }
 
 /* --------------------------------------------------------------- drawing */
 
-void tool_stamp(cp_canvas *c, uint16_t color, int erase, int cx, int cy, int size)
+static void stamp_px(cp_canvas *c, int layer, int x, int y, int erase,
+                     uint16_t color, int cov)
+{
+    cp_layer *L;
+    size_t i;
+    uint16_t oc;
+    uint8_t oa;
+
+    if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+        return;
+    L = &c->l[layer];
+    i = (size_t)y * CP_W + x;
+    if (erase) {
+        L->a[i] = 0;
+        return;
+    }
+    canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
+    L->col[i] = oc;
+    L->a[i] = oa;
+}
+
+void tool_stamp(cp_canvas *c, int layer, uint16_t color, int erase,
+                int cx, int cy, int size)
 {
     int dx, dy;
     int half = (size - 1) / 2;
-    for (dy = 0; dy < size; dy++) {
-        for (dx = 0; dx < size; dx++) {
-            int x = cx - half + dx;
-            int y = cy - half + dy;
-            if (erase)
-                canvas_unset(c, c->active, x, y);
-            else
-                canvas_set(c, c->active, x, y, color);
-        }
-    }
+    for (dy = 0; dy < size; dy++)
+        for (dx = 0; dx < size; dx++)
+            stamp_px(c, layer, cx - half + dx, cy - half + dy, erase, color, 255);
 }
 
-void tool_line(cp_canvas *c, uint16_t color, int erase, int x0, int y0,
-               int x1, int y1, int size)
+void tool_line(cp_canvas *c, int layer, uint16_t color, int erase,
+               int x0, int y0, int x1, int y1, int size)
 {
     int dx = x1 - x0, dy = y1 - y0;
     int sx = dx < 0 ? -1 : 1;
@@ -367,18 +673,12 @@ void tool_line(cp_canvas *c, uint16_t color, int erase, int x0, int y0,
     err = dx - dy;
 
     for (;;) {
-        tool_stamp(c, color, erase, x0, y0, size);
+        tool_stamp(c, layer, color, erase, x0, y0, size);
         if (x0 == x1 && y0 == y1)
             break;
         e2 = 2 * err;
-        if (e2 > -dy) {
-            err -= dy;
-            x0 += sx;
-        }
-        if (e2 < dx) {
-            err += dx;
-            y0 += sy;
-        }
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx)  { err += dx; y0 += sy; }
     }
 }
 
@@ -389,34 +689,40 @@ typedef struct {
 
 #define FILL_STACK 384
 
-void tool_fill(cp_canvas *c, uint16_t color, int x, int y)
+static int fill_match(const cp_layer *L, size_t i, int seed_a, uint16_t seed_c)
 {
-    cp_layer *L = &c->l[c->active];
+    return L->a[i] == seed_a && (seed_a == 0 || L->col[i] == seed_c);
+}
+
+void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
+{
+    cp_layer *L;
     fill_span stack[FILL_STACK];
     int sp = 0;
-    uint8_t seed_m;
+    int seed_a;
     uint16_t seed_c;
     unsigned long budget;
 
+    if (layer < 0 || layer >= CP_LAYERS)
+        return;
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
-    seed_m = L->msk[y * CP_W + x];
-    seed_c = L->col[y * CP_W + x];
+    L = &c->l[layer];
+    seed_a = L->a[(size_t)y * CP_W + x];
+    seed_c = L->col[(size_t)y * CP_W + x];
 
-    /* filling with the colour that is already there would never terminate:
-     * every filled pixel would still match the seed */
-    if (seed_m == 0xFF && seed_c == color)
+    /* filling with what is already there would never terminate: every filled
+     * pixel would still match the seed */
+    if (seed_a == alpha && (alpha == 0 || seed_c == color))
         return;
 
     budget = (unsigned long)CP_W * CP_H * 4;
 
     {
         int xl = x, xr = x;
-        while (xl > 0 && L->msk[y * CP_W + xl - 1] == seed_m &&
-               L->col[y * CP_W + xl - 1] == seed_c)
+        while (xl > 0 && fill_match(L, (size_t)y * CP_W + xl - 1, seed_a, seed_c))
             xl--;
-        while (xr < CP_W - 1 && L->msk[y * CP_W + xr + 1] == seed_m &&
-               L->col[y * CP_W + xr + 1] == seed_c)
+        while (xr < CP_W - 1 && fill_match(L, (size_t)y * CP_W + xr + 1, seed_a, seed_c))
             xr++;
         stack[sp].xl = xl;
         stack[sp].xr = xr;
@@ -434,14 +740,11 @@ void tool_fill(cp_canvas *c, uint16_t color, int x, int y)
                 continue;
             nx = s.xl;
             while (nx <= s.xr) {
-                if (L->msk[ny * CP_W + nx] == seed_m &&
-                    L->col[ny * CP_W + nx] == seed_c) {
+                if (fill_match(L, (size_t)ny * CP_W + nx, seed_a, seed_c)) {
                     int a = nx, b = nx;
-                    while (a > 0 && L->msk[ny * CP_W + a - 1] == seed_m &&
-                           L->col[ny * CP_W + a - 1] == seed_c)
+                    while (a > 0 && fill_match(L, (size_t)ny * CP_W + a - 1, seed_a, seed_c))
                         a--;
-                    while (b < CP_W - 1 && L->msk[ny * CP_W + b + 1] == seed_m &&
-                           L->col[ny * CP_W + b + 1] == seed_c)
+                    while (b < CP_W - 1 && fill_match(L, (size_t)ny * CP_W + b + 1, seed_a, seed_c))
                         b++;
                     if (sp < FILL_STACK) {
                         stack[sp].xl = a;
@@ -457,8 +760,58 @@ void tool_fill(cp_canvas *c, uint16_t color, int x, int y)
         }
         /* paint this span after its neighbours were queued */
         for (nx = s.xl; nx <= s.xr; nx++) {
-            L->col[s.y * CP_W + nx] = color;
-            L->msk[s.y * CP_W + nx] = 0xFF;
+            size_t i = (size_t)s.y * CP_W + nx;
+            L->col[i] = color;
+            L->a[i] = (uint8_t)alpha;
+        }
+    }
+}
+
+void tool_rotate90(cp_canvas *c, int layer, int x0, int y0, int x1, int y1,
+                   uint16_t *tmp_col, uint8_t *tmp_a)
+{
+    int w, h, sx, sy;
+    int cxp, cyp, dw, dh, dx0, dy0;
+    cp_layer *L;
+
+    if (layer < 0 || layer >= CP_LAYERS)
+        return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+    if (x0 >= x1 || y0 >= y1 || !tmp_col || !tmp_a)
+        return;
+
+    L = &c->l[layer];
+    w = x1 - x0;
+    h = y1 - y0;
+
+    canvas_read_rect(c, layer, x0, y0, w, h, tmp_col, tmp_a);
+
+    cxp = (x0 + x1) / 2;
+    cyp = (y0 + y1) / 2;
+    dw = h;
+    dh = w;
+    dx0 = cxp - dw / 2;
+    dy0 = cyp - dh / 2;
+
+    /* wipe the old block (and whatever the rotated one will cover) */
+    canvas_clear_rect(c, layer, x0 < dx0 ? x0 : dx0,
+                      y0 < dy0 ? y0 : dy0,
+                      (x0 + w) > (dx0 + dw) ? (x0 + w) : (dx0 + dw),
+                      (y0 + h) > (dy0 + dh) ? (y0 + h) : (dy0 + dh));
+
+    for (sy = 0; sy < h; sy++) {
+        for (sx = 0; sx < w; sx++) {
+            /* rotate 90 degrees clockwise: (sx,sy) -> (h-1-sy, sx) */
+            int nx = dx0 + (h - 1 - sy);
+            int ny = dy0 + sx;
+            size_t si = (size_t)sy * w + sx;
+            if (nx < 0 || nx >= CP_W || ny < 0 || ny >= CP_H)
+                continue;
+            L->col[(size_t)ny * CP_W + nx] = tmp_col[si];
+            L->a[(size_t)ny * CP_W + nx] = tmp_a[si];
         }
     }
 }

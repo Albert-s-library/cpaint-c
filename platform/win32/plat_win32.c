@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "plat.h"
@@ -19,6 +20,16 @@ static int g_scale = 2;
 static cp_event g_queue[QSIZE];
 static int g_qh, g_qt;
 static char g_dir[MAX_PATH];
+
+struct plat_file {
+    FILE *fp;
+    long size;
+};
+
+struct plat_wfile {
+    FILE *fp;
+    int failed;
+};
 
 static void push_event(const cp_event *e)
 {
@@ -36,6 +47,17 @@ static void push_event(const cp_event *e)
 uint16_t *plat_fb(void)
 {
     return g_fb;
+}
+
+void plat_sleep(int ms)
+{
+    if (ms > 0)
+        Sleep((DWORD)ms);
+}
+
+int plat_any_key_down(void)
+{
+    return 0;   /* Windows already repeats WM_KEYDOWN for a held key */
 }
 
 static void convert_frame(void)
@@ -92,7 +114,9 @@ static int map_vk(WPARAM vk)
     case 'Z': return shift ? K_REDO : K_Z;
     case 'R': return K_REDO;
     case 'X': return K_X;
-    case 'Y': return K_Y;
+    case VK_OEM_3: return K_CARET;      /* `~ key, the "^" stand-in on a PC */
+    case VK_OEM_5: return K_CARET;
+    case VK_OEM_6: return K_EQUALS;     /* ] key */
     case '1': return K_1;
     case '2': return K_2;
     case '3': return K_3;
@@ -248,42 +272,138 @@ int plat_poll_nowait(cp_event *ev)
     return 0;
 }
 
+/* -------------------------------------------------------------- files */
+
 static void storage_path(char *out, size_t n, const char *name)
 {
     snprintf(out, n, "%s\\%s", g_dir, name);
 }
 
-int plat_read_file(const char *name, void *buf, int maxlen)
+plat_file *plat_open(const char *name)
 {
     char path[MAX_PATH + 64];
-    FILE *f;
-    size_t n;
+    plat_file *f;
+    FILE *fp;
 
     storage_path(path, sizeof(path), name);
-    f = fopen(path, "rb");
+    fp = fopen(path, "rb");
+    if (!fp)
+        return NULL;
+    f = (plat_file *)malloc(sizeof(*f));
+    if (!f) {
+        fclose(fp);
+        return NULL;
+    }
+    f->fp = fp;
+    fseek(fp, 0, SEEK_END);
+    f->size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    return f;
+}
+
+void plat_close(plat_file *f)
+{
+    if (!f)
+        return;
+    fclose(f->fp);
+    free(f);
+}
+
+int plat_size(plat_file *f)
+{
+    return f ? (int)f->size : -1;
+}
+
+const uint8_t *plat_map(plat_file *f)
+{
+    (void)f;
+    return NULL;
+}
+
+int plat_read_at(plat_file *f, int off, void *buf, int len)
+{
+    if (!f || off < 0 || len < 0 || (long)off + len > f->size)
+        return -1;
+    if (fseek(f->fp, (long)off, SEEK_SET) != 0)
+        return -1;
+    if (len == 0)
+        return 0;
+    if ((int)fread(buf, 1, (size_t)len, f->fp) != len)
+        return -1;
+    return len;
+}
+
+plat_wfile *plat_wopen(const char *name)
+{
+    char path[MAX_PATH + 64];
+    plat_wfile *f;
+    FILE *fp;
+
+    storage_path(path, sizeof(path), name);
+    fp = fopen(path, "wb");
+    if (!fp)
+        return NULL;
+    f = (plat_wfile *)malloc(sizeof(*f));
+    if (!f) {
+        fclose(fp);
+        return NULL;
+    }
+    f->fp = fp;
+    f->failed = 0;
+    return f;
+}
+
+int plat_write(plat_wfile *f, const void *buf, int len)
+{
+    if (!f || f->failed)
+        return -1;
+    if (len > 0 && (int)fwrite(buf, 1, (size_t)len, f->fp) != len) {
+        f->failed = 1;
+        return -1;
+    }
+    return len;
+}
+
+int plat_wclose(plat_wfile *f)
+{
+    int ok;
     if (!f)
         return -1;
-    n = fread(buf, 1, (size_t)maxlen, f);
-    fclose(f);
-    return (int)n;
+    ok = fclose(f->fp) == 0 && !f->failed;
+    free(f);
+    return ok ? 0 : -1;
+}
+
+int plat_read_file(const char *name, void *buf, int maxlen)
+{
+    plat_file *f = plat_open(name);
+    int n;
+
+    if (!f)
+        return -1;
+    n = plat_size(f);
+    if (n > maxlen)
+        n = maxlen;
+    if (plat_read_at(f, 0, buf, n) != n)
+        n = -1;
+    plat_close(f);
+    return n;
 }
 
 int plat_write_file(const char *name, const void *buf, int len)
 {
-    char path[MAX_PATH + 64];
-    FILE *f;
-    size_t n;
+    plat_wfile *f = plat_wopen(name);
+    int ok;
 
-    storage_path(path, sizeof(path), name);
-    f = fopen(path, "wb");
     if (!f)
         return -1;
-    n = fwrite(buf, 1, (size_t)len, f);
-    fclose(f);
-    return (int)n;
+    ok = plat_write(f, buf, len);
+    if (plat_wclose(f) != 0 || ok != len)
+        return -1;
+    return len;
 }
 
-/* Creates the window and stores its handle and the file directory. */
+/* Creates the window and stores the handle and the file directory. */
 int plat_win_setup(HINSTANCE inst, int show);
 
 int plat_win_setup(HINSTANCE inst, int show)

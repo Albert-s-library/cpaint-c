@@ -1,16 +1,30 @@
 /* plat_hh3.c - HollyHock-3 SDK platform layer for the fx-CP400 */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <sdk/os/lcd.h>
 #include <sdk/os/input.h>
 #include <sdk/os/file.h>
+#include <sdk/os/misc.h>
 
 #include "plat.h"
 
 /* Fugue paths use single backslashes: "\fls0\file" (see the SDK examples
  * and CPBoy's DIRECTORY_MAIN "\\fls0\\CPBoy\\"). */
 #define STORAGE "\\fls0\\"
+
+struct plat_file {
+    int fd;
+    int size;
+    const uint8_t *map;
+};
+
+struct plat_wfile {
+    int fd;
+    int total;
+    int failed;
+};
 
 uint16_t *plat_fb(void)
 {
@@ -20,6 +34,17 @@ uint16_t *plat_fb(void)
 void plat_present(void)
 {
     LCD_Refresh();
+}
+
+void plat_sleep(int ms)
+{
+    if (ms > 0)
+        ETMU_Sleep((unsigned)ms);
+}
+
+int plat_any_key_down(void)
+{
+    return Input_IsAnyKeyDown() ? 1 : 0;
 }
 
 static int map_key(uint16_t code)
@@ -32,9 +57,10 @@ static int map_key(uint16_t code)
     case KEYCODE_EXE:           return K_EXE;
     case KEYCODE_PLUS:          return K_ADD;
     case KEYCODE_MINUS:         return K_SUB;
+    case KEYCODE_EQUALS:        return K_EQUALS;
     case KEYCODE_Z:             return K_Z;
     case KEYCODE_X:             return K_X;
-    case KEYCODE_Y:             return K_Y;
+    case KEYCODE_POWER:         return K_CARET;   /* the x^y key */
     case KEYCODE_1:             return K_1;
     case KEYCODE_2:             return K_2;
     case KEYCODE_3:             return K_3;
@@ -66,6 +92,18 @@ static int poll_one(cp_event *ev, int wait)
             if (in.data.key.keyCode == KEYCODE_SHIFT) {
                 shift_down = in.data.key.direction != KEY_RELEASED;
                 continue;
+            }
+            if (in.data.key.direction == KEY_RELEASED) {
+                k = map_key((uint16_t)in.data.key.keyCode);
+                if (k == K_OTHER)
+                    continue;
+                ev->type = EV_KEY;
+                ev->key = k;
+                ev->dir = KEYDIR_UP;
+                ev->x = 0;
+                ev->y = 0;
+                ev->ch = 0;
+                return 1;
             }
             if (in.data.key.direction != KEY_PRESSED)
                 continue;
@@ -119,46 +157,165 @@ static void storage_path(char *out, size_t n, const char *name)
     snprintf(out, n, STORAGE "%s", name);
 }
 
-int plat_read_file(const char *name, void *buf, int maxlen)
+/* ------------------------------------------------------------- read files */
+
+plat_file *plat_open(const char *name)
 {
     char path[300];
-    int fd, total = 0;
+    struct File_Stat st;
+    plat_file *f;
+    int fd;
 
     storage_path(path, sizeof(path), name);
     fd = File_Open(path, FILE_OPEN_READ);
     if (fd < 0)
-        return -1;
-    while (total < maxlen) {
-        int n = File_Read(fd, (uint8_t *)buf + total, maxlen - total);
-        if (n < 0) {
-            File_Close(fd);
-            return -1;
-        }
-        if (n == 0)
-            break;
-        total += n;
+        return NULL;
+
+    f = (plat_file *)malloc(sizeof(*f));
+    if (!f) {
+        File_Close(fd);
+        return NULL;
     }
-    File_Close(fd);
-    return total;
+    f->fd = fd;
+    f->size = -1;
+    f->map = NULL;
+    memset(&st, 0, sizeof(st));
+    if (File_Fstat(fd, &st) == FILE_OK)
+        f->size = (int)st.fileSize;
+    if (f->size < 0) {
+        File_Close(fd);
+        free(f);
+        return NULL;
+    }
+    if (f->size > 0) {
+        const void *addr = NULL;
+        /* memory map the file: no RAM copy, no size limit (LazyFile style) */
+        if (File_GetAddr(fd, 0, &addr) == FILE_OK && addr)
+            f->map = (const uint8_t *)addr;
+    }
+    return f;
 }
 
-int plat_write_file(const char *name, const void *buf, int len)
+void plat_close(plat_file *f)
+{
+    if (!f)
+        return;
+    File_Close(f->fd);
+    free(f);
+}
+
+int plat_size(plat_file *f)
+{
+    return f ? f->size : -1;
+}
+
+const uint8_t *plat_map(plat_file *f)
+{
+    return f ? f->map : NULL;
+}
+
+int plat_read_at(plat_file *f, int off, void *buf, int len)
+{
+    int total = 0;
+
+    if (!f || off < 0 || len < 0 || off + len > f->size)
+        return -1;
+    if (len == 0)
+        return 0;
+    if (f->map) {
+        memcpy(buf, f->map + off, (size_t)len);
+        return len;
+    }
+    if (File_Lseek(f->fd, off, FILE_SEEK_SET) < 0)
+        return -1;
+    while (total < len) {
+        int n = File_Read(f->fd, (uint8_t *)buf + total, len - total);
+        if (n <= 0)
+            return -1;
+        total += n;
+    }
+    return len;
+}
+
+/* ------------------------------------------------------------ write files */
+
+plat_wfile *plat_wopen(const char *name)
 {
     char path[300];
-    int fd, total = 0;
+    plat_wfile *f;
+    int fd;
 
     storage_path(path, sizeof(path), name);
     fd = File_Open(path, FILE_OPEN_WRITE | FILE_OPEN_CREATE);
     if (fd < 0)
+        return NULL;
+    f = (plat_wfile *)malloc(sizeof(*f));
+    if (!f) {
+        File_Close(fd);
+        return NULL;
+    }
+    f->fd = fd;
+    f->total = 0;
+    f->failed = 0;
+    return f;
+}
+
+int plat_write(plat_wfile *f, const void *buf, int len)
+{
+    int done = 0;
+
+    if (!f || f->failed)
         return -1;
-    while (total < len) {
-        int n = File_Write(fd, (const uint8_t *)buf + total, len - total);
+    while (done < len) {
+        int n = File_Write(f->fd, (const uint8_t *)buf + done, len - done);
         if (n <= 0) {
-            File_Close(fd);
+            f->failed = 1;
             return -1;
         }
-        total += n;
+        done += n;
     }
-    File_Close(fd);
-    return total;
+    f->total += done;
+    return done;
+}
+
+int plat_wclose(plat_wfile *f)
+{
+    int ok;
+    if (!f)
+        return -1;
+    ok = File_Close(f->fd);
+    ok = (ok == FILE_OK && !f->failed) ? 0 : -1;
+    free(f);
+    return ok;
+}
+
+int plat_read_file(const char *name, void *buf, int maxlen)
+{
+    plat_file *f;
+    int n;
+
+    f = plat_open(name);
+    if (!f)
+        return -1;
+    if (f->size > maxlen)
+        n = maxlen;
+    else
+        n = f->size;
+    if (plat_read_at(f, 0, buf, n) != n)
+        n = -1;
+    plat_close(f);
+    return n;
+}
+
+int plat_write_file(const char *name, const void *buf, int len)
+{
+    plat_wfile *f = plat_wopen(name);
+    int ok;
+
+    if (!f)
+        return -1;
+    ok = plat_write(f, buf, len);
+    if (plat_wclose(f) != 0 || ok != len)
+        return -1;
+    return len;
 }
