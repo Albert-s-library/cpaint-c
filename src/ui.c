@@ -558,7 +558,7 @@ static void draw_menu_panel(cp_app *a, uint16_t *fb)
                  a->ptr_on ? "PTR ON" : "PTR OFF", 0x2104, UI_FG);
     panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, MP_EXIT_Y, MP_BTN_W,
                  MP_BTN_H, "EXIT", 0xA000, UI_FG);
-    ui_text(fb, mx + 6, MP_EXIT_Y + 28, "CP PAINT C  1.2.2", UI_DIM, 1);
+    ui_text(fb, mx + 6, MP_EXIT_Y + 28, "CP PAINT C  1.2.3", UI_DIM, 1);
 }
 
 /* ---- selection action bar ---- */
