@@ -893,9 +893,9 @@ void app_pump(cp_app *a, int budget)
     }
 }
 
-static void stroke_begin(cp_app *a, int cx, int cy)
+/* never draw into a hidden layer: jump to one that can be seen */
+static void ensure_visible(cp_app *a)
 {
-    /* never draw into a hidden layer: jump to one that can be seen */
     if (!a->vis[a->cv.active]) {
         if (a->vis[1 - a->cv.active])
             a->cv.active = 1 - a->cv.active;
@@ -903,6 +903,11 @@ static void stroke_begin(cp_app *a, int cx, int cy)
             a->vis[a->cv.active] = 1;
         set_status(a, "LAYER SWITCHED");
     }
+}
+
+static void stroke_begin(cp_app *a, int cx, int cy)
+{
+    ensure_visible(a);
     undo_begin(&a->undo, &a->cv);
     memset(a->cov, 0, (size_t)CP_W * CP_H);
     a->traj_n = 0;
@@ -1485,11 +1490,9 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
             int al = c->a ? ALPHA_OPAQUE : 0;
             cp_layer *L = &a->cv.l[a->cv.active];
             size_t i = (size_t)cy * CP_W + cx;
-            if (!a->vis[a->cv.active]) {
-                set_status(a, "LAYER HIDDEN");
-                app_mark_full(a);
-                return;
-            }
+            ensure_visible(a);
+            L = &a->cv.l[a->cv.active];
+            i = (size_t)cy * CP_W + cx;
             if (L->a[i] == al && (al == 0 || L->col[i] == c->col)) {
                 set_status(a, "FILL SAME");     /* nothing to do */
                 app_mark_full(a);
