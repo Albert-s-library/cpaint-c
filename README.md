@@ -178,6 +178,26 @@ PC 预览：`R` = 重做，`` ` `` 或 `\` = `^`，`]` = `=`，Esc = CLEAR。
 内存账：画布 230 KB（2×115 KB）、合成缓存 77 KB、笔画覆盖率 38 KB、撤销预快照 115 KB、
 剪贴/浮动各 115 KB，撤销栈按 bbox（整层操作时 115 KB/步）。SDK 堆 12 MB，够用。
 
+## 程序放在哪里（1.2.4 起很重要）
+
+`.hh3` 代码段的链接地址决定了运行时占哪块内存，算错就是真机上的 `ADDRESS ERROR`：
+
+| 版本 | 链接地址 | 镜像跨度（含 .bss） | 结果 |
+|---|---|---|---|
+| 1.0.x | `0x8CFF0000`（64 KB 程序区） | 58,980 B | 正常 |
+| 1.2.0–1.2.3 | `0x8CFF0000` | **66,676 B** | 越过 RAM 末端 1,140 B → ADDRESS ERROR、空文本框 |
+| **1.2.4+** | `0x8C052800`（vbak，约 330 KB） | 62,652 B | 正常 |
+
+1.2.x 之前只看 `PT_LOAD` 的 `filesz`，漏了 `.bss`：`.bss` 一直排到 `0x8D000474`，
+而 RAM 只到 `0x8CFFFFFF`。现在按官方文档
+[Overcoming the 64kb App Size Limit](https://classpad.dev/wiki/hh3/getting-started/advanced-limits/)
+把代码段放进 vbak（`-Wl,-Ttext-segment,0x8C052800`）。
+
+vbak 原本是系统存屏幕备份的地方，所以 `platform/hh3/main.c` 覆盖了 SDK 的弱定义
+`calcInit` / `calcExit`，用堆内存自己备份和恢复 VRAM。
+
+CI 现在会检查链接地址必须是 `0x8C052800`、跨度不超过 300 KB，否则构建直接失败。
+
 ## 目录
 
 ```
