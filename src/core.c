@@ -554,28 +554,40 @@ int redo_pop(cp_undo *u, cp_canvas *c)
     return 1;
 }
 
+void undo_reset(cp_undo *u)
+{
+    int i;
+    for (i = 0; i < UNDO_MAX_STEPS; i++) {
+        step_free(&u->u[i]);
+        step_free(&u->r[i]);
+    }
+    u->n = 0;
+    u->nr = 0;
+    u->pre_valid = 0;
+}
+
 /* --------------------------------------------------------------- palette */
 
 void palette_reset(cp_palette *p)
 {
     /* 5-bit channels (0..31), i.e. RGB555 expanded into RGB565 */
     static const uint16_t def[CP_SLOTS] = {
-        0x0000, /* black       */
-        0xFFDF, /* white       */
-        0x0000, /* transparent (alpha 0) */
-        0xF800, /* red         */
-        0x07C0, /* green       */
-        0x001F, /* blue        */
-        0xFFC0, /* yellow      */
-        0x07DF, /* cyan        */
-        0xF81F, /* magenta     */
-        0x8410, /* grey 50%    */
-        0x4208, /* grey 25%    */
-        0xFFFF, /* spare       */
-        0xFFFF,
-        0xFFFF,
-        0xFFFF,
-        0xFFFF
+        0x0000, /* black      */
+        0xFFDF, /* white      */
+        0xF800, /* red        */
+        0x07C0, /* green      */
+        0x001F, /* blue       */
+        0xFFC0, /* yellow     */
+        0x07DF, /* cyan       */
+        0xF81F, /* magenta    */
+        0xFC00, /* orange     */
+        0x801F, /* purple     */
+        0x451F, /* sky        */
+        0xFC1F, /* pink       */
+        0x8410, /* grey 50%   */
+        0x4208, /* grey 25%   */
+        0xC618, /* grey 75%   */
+        0x7BE0  /* olive      */
     };
     int i;
 
@@ -584,7 +596,6 @@ void palette_reset(cp_palette *p)
         p->slot[i].col = def[i];
         p->slot[i].a = ALPHA_OPAQUE;
     }
-    p->slot[2].a = 0;             /* transparent */
     p->cur = 0;
     p->edit = PAL_FIXED;          /* first user slot */
 }
@@ -763,55 +774,6 @@ void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
             size_t i = (size_t)s.y * CP_W + nx;
             L->col[i] = color;
             L->a[i] = (uint8_t)alpha;
-        }
-    }
-}
-
-void tool_rotate90(cp_canvas *c, int layer, int x0, int y0, int x1, int y1,
-                   uint16_t *tmp_col, uint8_t *tmp_a)
-{
-    int w, h, sx, sy;
-    int cxp, cyp, dw, dh, dx0, dy0;
-    cp_layer *L;
-
-    if (layer < 0 || layer >= CP_LAYERS)
-        return;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > CP_W) x1 = CP_W;
-    if (y1 > CP_H) y1 = CP_H;
-    if (x0 >= x1 || y0 >= y1 || !tmp_col || !tmp_a)
-        return;
-
-    L = &c->l[layer];
-    w = x1 - x0;
-    h = y1 - y0;
-
-    canvas_read_rect(c, layer, x0, y0, w, h, tmp_col, tmp_a);
-
-    cxp = (x0 + x1) / 2;
-    cyp = (y0 + y1) / 2;
-    dw = h;
-    dh = w;
-    dx0 = cxp - dw / 2;
-    dy0 = cyp - dh / 2;
-
-    /* wipe the old block (and whatever the rotated one will cover) */
-    canvas_clear_rect(c, layer, x0 < dx0 ? x0 : dx0,
-                      y0 < dy0 ? y0 : dy0,
-                      (x0 + w) > (dx0 + dw) ? (x0 + w) : (dx0 + dw),
-                      (y0 + h) > (dy0 + dh) ? (y0 + h) : (dy0 + dh));
-
-    for (sy = 0; sy < h; sy++) {
-        for (sx = 0; sx < w; sx++) {
-            /* rotate 90 degrees clockwise: (sx,sy) -> (h-1-sy, sx) */
-            int nx = dx0 + (h - 1 - sy);
-            int ny = dy0 + sx;
-            size_t si = (size_t)sy * w + sx;
-            if (nx < 0 || nx >= CP_W || ny < 0 || ny >= CP_H)
-                continue;
-            L->col[(size_t)ny * CP_W + nx] = tmp_col[si];
-            L->a[(size_t)ny * CP_W + nx] = tmp_a[si];
         }
     }
 }

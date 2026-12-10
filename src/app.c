@@ -81,6 +81,18 @@ void app_toast(cp_app *a, const char *msg)
 {
     cp_fmt(a->toast, sizeof(a->toast), "%s", msg);
     a->toast_on = 1;
+    a->toast_ticks = TOAST_TICKS;
+    app_mark_full(a);
+}
+
+/* the confirmation box hides itself, no tap needed */
+void app_tick(cp_app *a)
+{
+    if (!a->toast_on)
+        return;
+    if (--a->toast_ticks > 0)
+        return;
+    a->toast_on = 0;
     app_mark_full(a);
 }
 
@@ -103,18 +115,6 @@ void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1)
     y1 = cy1 * z - a->pan_y;
     if (x1 <= 0 || y1 <= 0 || x0 >= SCREEN_W || y0 >= VIEW_H)
         return;
-
-    /* while the layer panel is open only the free strip is visible */
-    if (a->menu_open) {
-        if (a->menu_side == 0) {
-            if (x0 < MENU_W)
-                x0 = MENU_W;
-        } else if (x1 > SCREEN_W - MENU_W) {
-            x1 = SCREEN_W - MENU_W;
-        }
-        if (x0 >= x1)
-            return;
-    }
     app_mark_rect(a, x0, y0, x1, y1);
 }
 
@@ -149,27 +149,17 @@ static void clamp_pan(cp_app *a)
     a->pan_y = clamp_int(a->pan_y, 0, max_y);
 }
 
-static void ptr_to_center(cp_app *a)
-{
-    int z = a->zoom > 0 ? a->zoom : 1;
-    a->ptr_x = clamp_int((SCREEN_W / 2 + a->pan_x) / z, 0, CP_W - 1);
-    a->ptr_y = clamp_int((VIEW_H / 2 + a->pan_y) / z, 0, CP_H - 1);
-}
-
-static void center_on_ptr(cp_app *a)
-{
-    int z = a->zoom > 0 ? a->zoom : 1;
-    a->pan_x = a->ptr_x * z - SCREEN_W / 2;
-    a->pan_y = a->ptr_y * z - VIEW_H / 2;
-    clamp_pan(a);
-}
-
 static void set_zoom_index(cp_app *a, int idx)
 {
+    int cx, cy;
+
     idx = (idx + ZOOM_COUNT) % ZOOM_COUNT;
+    cx = (SCREEN_W / 2 + a->pan_x) / a->zoom;
+    cy = (VIEW_H / 2 + a->pan_y) / a->zoom;
     a->zoom = ZOOMS[idx];
-    center_on_ptr(a);
-    ptr_to_center(a);       /* the pointer is always the zoom centre */
+    a->pan_x = cx * a->zoom - SCREEN_W / 2;
+    a->pan_y = cy * a->zoom - VIEW_H / 2;
+    clamp_pan(a);
     a->maps_dirty = 1;
     app_mark_full(a);
 }
@@ -238,13 +228,10 @@ int app_init(cp_app *a)
     a->flow = 100;
     a->br_sel = BR_SIZE;
     a->br_drag = -1;
-    a->ptr_on = 1;
-    a->menu_open = 1;              /* the programme starts on the menu    */
-    a->menu_side = 0;
+    a->box_side = 0;
     a->rep_key = -1;
 
     app_load_config(a);            /* colours only, nothing else          */
-    ptr_to_center(a);
     a->maps_dirty = 1;
     comp_mark(a, 0, 0, CP_W, CP_H);
     app_mark_full(a);
@@ -414,12 +401,16 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
 
     if (ev->dir == KEYDIR_DOWN) {
         int slot = ui_color_slot(ev->x, ev->y);
-        if (slot >= 0) {
-            const cp_color *c = &a->pal.slot[slot];
-            uint16_t col = c->col;
-            col_565_to_rgb555(col, &a->ce.r, &a->ce.g, &a->ce.b);
-            col_rgb565_to_hsv(col, &a->ce.h, &a->ce.s, &a->ce.v);
-            a->ce.a = c->a ? ALPHA_OPAQUE : 0;
+        int prep = ui_color_prep_at(ev->x, ev->y);
+        if (slot >= 0 || prep >= 0) {
+            cp_color c;
+            if (prep >= 0)
+                ui_color_prep_get(prep, &c);
+            else
+                c = a->pal.slot[slot];
+            col_565_to_rgb555(c.col, &a->ce.r, &a->ce.g, &a->ce.b);
+            col_rgb565_to_hsv(c.col, &a->ce.h, &a->ce.s, &a->ce.v);
+            a->ce.a = c.a ? ALPHA_OPAQUE : 0;
             a->ce_drag = 0;
             app_mark_full(a);
             return;
@@ -434,22 +425,6 @@ static void color_screen_event(cp_app *a, const cp_event *ev)
         case CH_MODE:
             color_toggle_mode(a);
             break;
-        case CH_T:
-            a->ce.a = 0;
-            break;
-        case CH_CLR:
-            undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
-            canvas_blank(&a->cv, a->cv.active);
-            app_invalidate_all(a);
-            return;
-        case CH_COVER:
-            /* one key: cover the whole layer with the paper colour, so that
-             * erasing and filling with the transparent colour work on a
-             * uniform base again */
-            undo_push_rect(&a->undo, &a->cv, a->cv.active, 0, 0, CP_W, CP_H);
-            canvas_clear(&a->cv, a->cv.active, BG_COLOR);
-            app_invalidate_all(a);
-            return;
         case CH_OK:
             app_color_apply(a);
             return;
@@ -620,13 +595,13 @@ void app_file_apply(cp_app *a)
         ok = app_save_project(a, a->fname);
         break;
     case FILE_LOAD:
-        undo_push_both(&a->undo, &a->cv);
         if (has_bmp_suffix(a->fname))
             ok = app_load_bmp(a, a->fname);
         else
             ok = app_load_project(a, a->fname);
-        if (ok != 0)
-            undo_pop(&a->undo, &a->cv);    /* keep the canvas as it was */
+        /* a freshly opened document has no history of its own */
+        if (ok == 0)
+            undo_reset(&a->undo);
         break;
     case FILE_BMP:
         ok = app_export_bmp(a, a->fname);
@@ -880,20 +855,11 @@ void app_pump(cp_app *a, int budget)
     }
 }
 
-/* never draw into a hidden layer: jump to one that can be seen */
-static void ensure_visible(cp_app *a)
+/* A hidden layer is never written to: the stroke is simply ignored. */
+static int stroke_begin(cp_app *a, int cx, int cy)
 {
-    if (!a->vis[a->cv.active]) {
-        if (a->vis[1 - a->cv.active])
-            a->cv.active = 1 - a->cv.active;
-        else
-            a->vis[a->cv.active] = 1;
-    }
-}
-
-static void stroke_begin(cp_app *a, int cx, int cy)
-{
-    ensure_visible(a);
+    if (!a->vis[a->cv.active])
+        return 0;
     undo_begin(&a->undo, &a->cv);
     memset(a->cov, 0, (size_t)CP_W * CP_H);
     a->traj_n = 0;
@@ -903,6 +869,7 @@ static void stroke_begin(cp_app *a, int cx, int cy)
     a->lb_x = cx;
     a->lb_y = cy;
     stroke_put(a, cx, cy);
+    return 1;
 }
 
 /* ------------------------------------------------------------ selection */
@@ -981,39 +948,32 @@ static void sel_paste(cp_app *a)
 
     if (!a->clip_valid || a->clip_w <= 0 || a->clip_h <= 0)
         return;
-    x = a->clip_ox;
-    y = a->clip_oy;
-    undo_push_rect(&a->undo, &a->cv, a->cv.active, x, y,
-                   x + a->clip_w, y + a->clip_h);
+    if (a->sel_state == SEL_FLOAT) {          /* settle whatever is floating */
+        undo_commit(&a->undo, &a->cv);
+        a->sel_state = SEL_NONE;
+    }
+    x = a->clip_ox + 8;                      /* land it visibly offset */
+    y = a->clip_oy + 8;
+    if (x + a->clip_w > CP_W) x = CP_W - a->clip_w;
+    if (y + a->clip_h > CP_H) y = CP_H - a->clip_h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+
+    undo_begin(&a->undo, &a->cv);
+    canvas_read_rect(&a->cv, a->cv.active, x, y, a->clip_w, a->clip_h,
+                     a->grab_col, a->grab_a);
     canvas_write_rect(&a->cv, a->cv.active, x, y, a->clip_w, a->clip_h,
                       a->clip_col, a->clip_a);
-    app_invalidate_all(a);
-}
+    undo_touch(&a->undo, x, y, x + a->clip_w, y + a->clip_h);
 
-static void sel_rotate(cp_app *a)
-{
-    int x0, y0, x1, y1, w, h, cx, cy, nw, nh;
-
-    if (a->sel_state == SEL_FLOAT)
-        return;
-    sel_rect(a, &x0, &y0, &x1, &y1);
-    if (x1 <= x0 || y1 <= y0)
-        return;
-    w = x1 - x0;
-    h = y1 - y0;
-    cx = (x0 + x1) / 2;
-    cy = (y0 + y1) / 2;
-
-    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0, y0, x1, y1);
-    tool_rotate90(&a->cv, a->cv.active, x0, y0, x1, y1, a->clip_col, a->clip_a);
-
-    nw = h;
-    nh = w;
-    a->sel_x0 = clamp_int(cx - nw / 2, 0, CP_W - 1);
-    a->sel_y0 = clamp_int(cy - nh / 2, 0, CP_H - 1);
-    a->sel_x1 = clamp_int(a->sel_x0 + nw, 1, CP_W);
-    a->sel_y1 = clamp_int(a->sel_y0 + nh, 1, CP_H);
-    a->sel_state = SEL_READY;
+    a->clip_ox = x;
+    a->clip_oy = y;
+    a->sel_x0 = x;
+    a->sel_y0 = y;
+    a->sel_x1 = x + a->clip_w;
+    a->sel_y1 = y + a->clip_h;
+    a->sel_state = SEL_FLOAT;                /* the marquee follows the copy */
+    a->sel_drag = 0;
     app_invalidate_all(a);
 }
 
@@ -1082,7 +1042,6 @@ void app_sel_bar(cp_app *a, int action)
         sel_clear(a);
         break;
     case SB_DEL:   sel_clear(a); break;
-    case SB_ROT:   sel_rotate(a); break;
     case SB_PASTE: sel_paste(a); break;
     case SB_DONE:
         if (a->sel_state == SEL_FLOAT) {
@@ -1129,65 +1088,43 @@ static void layer_merge(cp_app *a)
 static void layer_switch(cp_app *a)
 {
     a->cv.active = 1 - a->cv.active;
-    if (!a->vis[a->cv.active])
-        a->vis[a->cv.active] = 1;
     app_mark_full(a);
 }
 
+/* X: show or hide the active layer.  Nothing else changes - a hidden layer is
+ * simply never written to (see stroke_begin / the fill tool). */
 static void layer_hide(cp_app *a)
 {
-    int other;
-
     a->vis[a->cv.active] = !a->vis[a->cv.active];
-    if (!a->vis[a->cv.active]) {
-        /* never keep painting into a layer you cannot see: move to the other
-         * one, and make it visible again if it was hidden as well */
-        other = 1 - a->cv.active;
-        if (!a->vis[other])
-            a->vis[other] = 1;
-        a->cv.active = other;
-    } else {
-    }
-    app_mark_full(a);
+    app_invalidate_all(a);
 }
 
 static void menu_action(cp_app *a, int act)
 {
     switch (act) {
     case MI_SWAP:
-        a->menu_side = !a->menu_side;
+        a->box_side = !a->box_side;
         app_mark_full(a);
         break;
     case MI_CLOSE:
-        a->menu_open = 0;
+        a->screen = SCREEN_MAIN;
         app_mark_full(a);
         break;
     case MI_L1:
-    case MI_L2: {
-        int l = (act == MI_L2) ? 1 : 0;
-        a->cv.active = l;
-        if (!a->vis[l])
-            a->vis[l] = 1;
+    case MI_L2:
+        a->cv.active = (act == MI_L2) ? 1 : 0;
         app_mark_full(a);
         break;
-    }
     case MI_EYE1:
     case MI_EYE2: {
         int l = (act == MI_EYE2) ? 1 : 0;
         a->vis[l] = !a->vis[l];
-        app_mark_full(a);
+        app_invalidate_all(a);
         break;
     }
     case MI_CLEAR:  layer_clear(a); break;
     case MI_MERGE:  layer_merge(a); break;
     case MI_SWITCH: layer_switch(a); break;
-    case MI_HIDE:   layer_hide(a); break;
-    case MI_COLOR:  app_color_open(a); break;
-    case MI_BRUSH:  app_brush_open(a); break;
-    case MI_PTR:
-        a->ptr_on = !a->ptr_on;
-        app_mark_full(a);
-        break;
     case MI_EXIT:
         a->quit = 1;
         break;
@@ -1213,10 +1150,10 @@ void app_repeat(cp_app *a, int key)
     if (a->screen != SCREEN_MAIN)
         return;
     switch (key) {
-    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
-    case K_RIGHT: a->pan_x += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
-    case K_UP:    a->pan_y -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
-    case K_DOWN:  a->pan_y += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_RIGHT: a->pan_x += 8; clamp_pan(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_UP:    a->pan_y -= 8; clamp_pan(a); a->maps_dirty = 1; app_mark_full(a); break;
+    case K_DOWN:  a->pan_y += 8; clamp_pan(a); a->maps_dirty = 1; app_mark_full(a); break;
     case K_ADD:   brush_set(a, BR_SIZE, a->size + 1); app_mark_full(a); break;
     case K_SUB:   brush_set(a, BR_SIZE, a->size - 1); app_mark_full(a); break;
     default: break;
@@ -1246,10 +1183,10 @@ static void main_key(cp_app *a, int key)
         set_zoom_index(a, zoom_index(a) + 1);
         break;
 
-    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
-    case K_RIGHT: a->pan_x += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
-    case K_UP:    a->pan_y -= 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
-    case K_DOWN:  a->pan_y += 8; clamp_pan(a); ptr_to_center(a); a->maps_dirty = 1; break;
+    case K_LEFT:  a->pan_x -= 8; clamp_pan(a); a->maps_dirty = 1; break;
+    case K_RIGHT: a->pan_x += 8; clamp_pan(a); a->maps_dirty = 1; break;
+    case K_UP:    a->pan_y -= 8; clamp_pan(a); a->maps_dirty = 1; break;
+    case K_DOWN:  a->pan_y += 8; clamp_pan(a); a->maps_dirty = 1; break;
 
     case K_Z:
         if (undo_pop(&a->undo, &a->cv)) {
@@ -1272,10 +1209,8 @@ static void main_key(cp_app *a, int key)
     case K_9: app_file_open(a, FILE_BMP); return;
 
     case K_0:
-        a->menu_open = !a->menu_open;
-        break;
-    case K_CLEAR:
-        a->menu_open = 1;          /* the power switch lives in the menu */
+    case K_CLEAR:                  /* the power switch lives in the menu */
+        a->screen = SCREEN_MENU;
         break;
     default:
         return;
@@ -1317,9 +1252,9 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
     }
 
     if (phase == KEYDIR_DOWN) {
-        int act = ui_menu_hit(a, sx, sy);
-        if (act != MI_NONE) {
-            menu_action(a, act);
+        if (ui_box_hit(a, sx, sy)) {
+            a->screen = SCREEN_MENU;
+            app_mark_full(a);
             return;
         }
         if (a->sel_state != SEL_NONE) {
@@ -1347,15 +1282,8 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
             a->pan_gy = sy;
             clamp_pan(a);
             a->maps_dirty = 1;
-            ptr_to_center(a);
-            if (phase == KEYDIR_UP) {
-                if (abs(sx - a->sel_grab_x) < 3 && abs(sy - a->sel_grab_y) < 3) {
-                    /* a tap puts the zoom pointer where you touched */
-                    a->ptr_x = clamp_int(cx, 0, CP_W - 1);
-                    a->ptr_y = clamp_int(cy, 0, CP_H - 1);
-                }
+            if (phase == KEYDIR_UP)
                 a->sel_drag = 0;
-            }
             app_mark_full(a);
         }
         return;
@@ -1446,9 +1374,10 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
         if (phase == KEYDIR_DOWN) {
             const cp_color *c = cur_col(a);
             int al = c->a ? ALPHA_OPAQUE : 0;
-            cp_layer *L = &a->cv.l[a->cv.active];
-            size_t i = (size_t)cy * CP_W + cx;
-            ensure_visible(a);
+            cp_layer *L;
+            size_t i;
+            if (!a->vis[a->cv.active])
+                return;
             L = &a->cv.l[a->cv.active];
             i = (size_t)cy * CP_W + cx;
             if (L->a[i] == al && (al == 0 || L->col[i] == c->col)) {
@@ -1463,9 +1392,8 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
     }
 
     if (phase == KEYDIR_DOWN) {
-        if (!a->vis[a->cv.active] && !a->vis[1 - a->cv.active])
-            a->vis[a->cv.active] = 1;
-        stroke_begin(a, cx, cy);
+        if (!stroke_begin(a, cx, cy))
+            return;
         traj_push(a, cx, cy);
     } else if (a->drawing && (phase == KEYDIR_HELD || phase == KEYDIR_UP)) {
         traj_push(a, cx, cy);
@@ -1474,6 +1402,30 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
     }
     if (phase == KEYDIR_UP)
         a->drawing = 0;
+}
+
+static void menu_screen_event(cp_app *a, const cp_event *ev)
+{
+    if (ev->type == EV_KEY) {
+        if (ev->dir != KEYDIR_DOWN)
+            return;
+        switch (ev->key) {
+        case K_EXE:
+        case K_BACK:
+        case K_CLEAR:
+        case K_0:
+            a->screen = SCREEN_MAIN;
+            app_mark_full(a);
+            return;
+        default:
+            return;
+        }
+    }
+    if (ev->dir == KEYDIR_DOWN) {
+        int act = ui_menu_hit(a, ev->x, ev->y);
+        if (act != MI_NONE)
+            menu_action(a, act);
+    }
 }
 
 void app_event(cp_app *a, const cp_event *ev)
@@ -1491,6 +1443,10 @@ void app_event(cp_app *a, const cp_event *ev)
         return;
     }
 
+    if (a->screen == SCREEN_MENU) {
+        menu_screen_event(a, ev);
+        return;
+    }
     if (a->screen == SCREEN_COLOR) {
         color_screen_event(a, ev);
         return;
@@ -1555,19 +1511,14 @@ static void rect_union(int *x0, int *y0, int *x1, int *y1,
     if (by1 > *y1) *y1 = by1;
 }
 
-/* Some things are always drawn as a whole (the crosshair, the MENU box, the
- * button bar): grow the damage rectangle so the pushed window covers them. */
+/* The MENU box and the button bar are always drawn as a whole: grow the
+ * damage rectangle so the pushed window covers them. */
 static void expand_rect(cp_app *a, int *x0, int *y0, int *x1, int *y1)
 {
-    if (a->ptr_on) {
-        int sx, sy;
-        ui_canvas_to_screen(a, a->ptr_x, a->ptr_y, &sx, &sy);
-        sx += a->zoom / 2;
-        sy += a->zoom / 2;
-        rect_union(x0, y0, x1, y1, sx - 9, sy - 9, sx + 10, sy + 10);
+    {
+        int bx = a->box_side ? (SCREEN_W - UI_BOX_W - 2) : 2;
+        rect_union(x0, y0, x1, y1, bx - 1, 1, bx + UI_BOX_W + 1, UI_BOX_H + 2);
     }
-    if (!a->menu_open)
-        rect_union(x0, y0, x1, y1, 1, 1, UI_BOX_W + 2, UI_BOX_H + 2);
     if (*y1 > VIEW_H) {          /* the toolbar is redrawn as one strip */
         *x0 = 0;
         *x1 = SCREEN_W;

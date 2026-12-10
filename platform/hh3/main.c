@@ -42,7 +42,7 @@ extern "C" void calcExit(void)
 APP_NAME("CPaint-C")
 APP_DESCRIPTION("Pixel painter: 2 alpha layers, undo/redo, selection, zoom")
 APP_AUTHOR("classpad workspace")
-APP_VERSION("1.2.4")
+APP_VERSION("1.3.0")
 
 int main(void)
 {
@@ -94,7 +94,16 @@ int main(void)
             continue;
         }
 
-        /* 5. block until something happens */
+        /* 5. a toast lives for about a second, then hides itself */
+        if (app.toast_on) {
+            plat_sleep(40);
+            app_tick(&app);
+            if (app.dirty)
+                app_render(&app);
+            continue;
+        }
+
+        /* 6. block until something happens */
         if (!plat_poll(&ev))
             break;
         do {

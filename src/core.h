@@ -95,6 +95,7 @@ void undo_push_both(cp_undo *u, const cp_canvas *c);    /* flatten / merge  */
 
 int  undo_pop(cp_undo *u, cp_canvas *c);
 int  redo_pop(cp_undo *u, cp_canvas *c);
+void undo_reset(cp_undo *u);            /* forget every step (new document) */
 
 /* ------------------------------------------------------------- palette */
 
@@ -111,7 +112,3 @@ void tool_stamp(cp_canvas *c, int layer, uint16_t color, int erase,
 void tool_line(cp_canvas *c, int layer, uint16_t color, int erase,
                int x0, int y0, int x1, int y1, int size);
 void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y);
-/* rotate the alpha+colour block inside [x0,x1)x[y0,y1) by 90 degrees,
- * `tmp` must hold at least (x1-x0)*(y1-y0) entries of both planes */
-void tool_rotate90(cp_canvas *c, int layer, int x0, int y0, int x1, int y1,
-                   uint16_t *tmp_col, uint8_t *tmp_a);

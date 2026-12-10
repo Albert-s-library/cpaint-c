@@ -80,9 +80,10 @@ int main(void)
     cp_app a;
 
     host_set_dir("tests/out");
+    host_remove("cpaint.cfg");        /* always start from the defaults */
     if (app_init(&a) != 0)
         return 1;
-    a.menu_open = 0;
+    a.screen = SCREEN_MAIN;
     a.sel_state = SEL_NONE;
     a.zoom = 2;
     a.pan_x = 0;
@@ -92,13 +93,13 @@ int main(void)
     paint_demo(&a);
     shot(&a, "store_draw");
 
-    a.menu_open = 1;
-    a.menu_side = 0;
+    a.screen = SCREEN_MENU;
+    a.box_side = 0;
     app_invalidate_all(&a);
     shot(&a, "store_menu");
 
     /* selection bar over the red field */
-    a.menu_open = 0;
+    a.screen = SCREEN_MAIN;
     a.sel_state = SEL_READY;
     a.sel_x0 = 26;
     a.sel_y0 = 42;

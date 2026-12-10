@@ -1,11 +1,12 @@
-/* ui.c - viewport, bar, menu panel, selection bar, colour/brush/file screens */
+/* ui.c - viewport, bar, menu, dialogs and the two bitmap fonts */
 #include <stdio.h>
 #include <string.h>
 
 #include "ui.h"
-#include "sfmt.h"
 #include "color.h"
 #include "font_data.h"
+#include "font_data5.h"
+#include "sfmt.h"
 
 #define UI_BG    0x18E3u   /* dark grey  */
 #define UI_BG2   0x0000u   /* black      */
@@ -14,6 +15,7 @@
 #define UI_ACC   0xF800u
 #define UI_ON    0x07E0u
 #define UI_GRID  0x7BEFu
+#define UI_BTN   0x2104u
 
 /* main screen bar */
 #define ROW1_Y   (VIEW_H)         /* 480 */
@@ -23,42 +25,20 @@
 #define SW_W     20
 #define SW_H     22
 
-/* menu panel (relative to its own origin) */
-#define MP_SWAP_W 56
-#define MP_CLOSE_W 34
-#define MP_STAT_Y 25
-#define MP_PREV_X 72
-#define MP_PREV_Y 40
-#define MP_PREV_W 80
-#define MP_PREV_H 120
-#define MP_L1_Y  166
-#define MP_L2_Y  190
-#define MP_BTN_X0 4
-#define MP_BTN_W 106
-#define MP_BTN_H 22
-#define MP_Y0    218
-#define MP_Y1    244
-#define MP_Y2    270
-#define MP_HELP_Y 296
-#define MP_EXIT_Y 380
-#define MP_EXIT_H 22
-
 /* selection action bar */
 #define SELBAR_Y 456
 #define SELBAR_H 22
-#define SELBTN_W 45
-#define SELBAR_ACTIONS 7
+#define SELBTN_W 53
 
 /* colour screen */
-#define CS_H_Y   26
-#define CS_H_H   26
-#define CS_PREV_Y 124
-#define CS_PREV_S 72
-#define CS_SLOT_Y0 206
-#define CS_SLOT_W 36
-#define CS_SLOT_H 36
-#define CS_T_Y   292
-#define CS_T_H   40
+#define CS_H_Y   34
+#define CS_H_H   24
+#define CS_PREV_Y 130
+#define CS_PREV_S 46
+#define CS_PREP_Y 196
+#define CS_SLOT_Y 274
+#define CS_CELL_W 36
+#define CS_CELL_H 30
 #define CS_BTN_Y 460
 #define CS_BTN_H 48
 
@@ -68,12 +48,26 @@
 #define BS_TRACK_H 22
 
 /* file dialog */
-#define FILE_FIELD_Y 28
-#define FILE_ROW_Y0 66
-#define FILE_ROW_H 36
+#define FILE_FIELD_Y 36
+#define FILE_ROW_Y0 84
+#define FILE_ROW_H 38
 #define FILE_CELL_W 32
-#define FILE_DEL_Y 216
-#define FILE_DEL_H 36
+#define FILE_DEL_Y 250
+#define FILE_DEL_H 38
+
+/* the full screen menu */
+#define MN_SWAP_W 64
+#define MN_CLOSE_W 40
+#define MN_ROW1_Y 40
+#define MN_ROW2_Y 140
+#define MN_ROW_H  92
+#define MN_THUMB_W 62
+#define MN_THUMB_H 92
+#define MN_BTN_Y 244
+#define MN_BTN_H 30
+#define MN_HELP_Y 294
+#define MN_EXIT_Y 470
+#define MN_EXIT_H 30
 
 /* ------------------------------------------------------------- primitives */
 
@@ -101,6 +95,7 @@ void ui_frame(uint16_t *fb, int x, int y, int w, int h, uint16_t col)
     ui_fill(fb, x + w - 1, y, 1, h, col);
 }
 
+/* 3x5 pixel font: the labels that live on the canvas itself */
 int ui_text(uint16_t *fb, int x, int y, const char *s, uint16_t col, int scale)
 {
     int cx = x;
@@ -113,14 +108,48 @@ int ui_text(uint16_t *fb, int x, int y, const char *s, uint16_t col, int scale)
             int rowbits = (bits >> (r * 3)) & 7;
             if (!rowbits)
                 continue;
-            for (c = 0; c < 3; c++) {
+            for (c = 0; c < 3; c++)
                 if (rowbits & (1 << c))
                     ui_fill(fb, cx + c * scale, y + r * scale, scale, scale, col);
-            }
         }
         cx += 4 * scale;
     }
     return cx - x;
+}
+
+/* 5x7 font: the dialogs and menu pages, so they do not look like pixel art */
+int ui_text5(uint16_t *fb, int x, int y, const char *s, uint16_t col, int scale)
+{
+    int cx = x;
+
+    while (s && *s) {
+        unsigned int ch = (unsigned int)(unsigned char)*s++;
+        int i, r, c;
+        if (ch < FONT5_FIRST || ch > FONT5_LAST)
+            ch = '?';
+        i = (int)(ch - FONT5_FIRST);
+        for (r = 0; r < FONT5_H; r++) {
+            uint8_t bits = font5_data[i][r];
+            if (!bits)
+                continue;
+            for (c = 0; c < FONT5_W; c++)
+                if (bits & (1 << (FONT5_W - 1 - c)))
+                    ui_fill(fb, cx + c * scale, y + r * scale, scale, scale, col);
+        }
+        cx += 6 * scale;
+    }
+    return cx - x;
+}
+
+int ui_text5_w(const char *s, int scale)
+{
+    return s ? (int)strlen(s) * 6 * scale : 0;
+}
+
+static void text5_center(uint16_t *fb, int x, int y, int w,
+                         const char *s, uint16_t col, int scale)
+{
+    ui_text5(fb, x + (w - ui_text5_w(s, scale)) / 2, y, s, col, scale);
 }
 
 /* checkerboard = "no colour" (transparent) */
@@ -138,13 +167,6 @@ void ui_swatch(uint16_t *fb, int x, int y, int w, int h, const cp_color *c)
     } else {
         ui_fill(fb, x, y, w, h, c->col);
     }
-}
-
-static void text_center(uint16_t *fb, int x, int y, int w,
-                        const char *s, uint16_t col, int scale)
-{
-    int tw = 4 * scale * (int)strlen(s);
-    ui_text(fb, x + (w - tw) / 2, y, s, col, scale);
 }
 
 /* --------------------------------------------------------------- layout */
@@ -183,7 +205,7 @@ int ui_bar_swatch(int x, int y)
 
 int ui_color_hit(int x, int y)
 {
-    if (x >= 248 && y >= 2 && y < 22)
+    if (x >= 238 && y >= 6 && y < 28)
         return CH_MODE;
     if (y >= CS_H_Y - 2 && y < CS_H_Y + CS_H_H + 2)
         return CH_HUE;
@@ -191,32 +213,33 @@ int ui_color_hit(int x, int y)
         return CH_SAT;
     if (y >= CS_H_Y + 64 - 2 && y < CS_H_Y + 64 + CS_H_H + 2)
         return CH_VAL;
-    if (y >= CS_T_Y && y < CS_T_Y + CS_T_H) {
-        if (x < 104)
-            return CH_T;
-        if (x < 208)
-            return CH_CLR;
-        if (x < 312)
-            return CH_COVER;
-        return CH_NONE;
-    }
     if (y >= CS_BTN_Y && y < CS_BTN_Y + CS_BTN_H)
         return x < 160 ? CH_CANCEL : CH_OK;
     return CH_NONE;
 }
 
-int ui_color_slot(int x, int y)
+static int grid_hit(int x, int y, int y0, int rows)
 {
-    int row, col, i;
-
-    if (y < CS_SLOT_Y0 || y >= CS_SLOT_Y0 + 2 * CS_SLOT_H)
+    int row, col;
+    if (y < y0 || y >= y0 + rows * CS_CELL_H)
         return -1;
-    row = (y - CS_SLOT_Y0) / CS_SLOT_H;
-    col = (x - 8) / CS_SLOT_W;
+    row = (y - y0) / CS_CELL_H;
+    col = (x - 8) / CS_CELL_W;
     if (col < 0 || col >= 8)
         return -1;
-    i = row * 8 + col;
-    return (i < CP_SLOTS) ? i : -1;
+    return row * 8 + col;
+}
+
+int ui_color_slot(int x, int y)
+{
+    int i = grid_hit(x, y, CS_SLOT_Y, 2);
+    return (i >= 0 && i < CP_SLOTS) ? i : -1;
+}
+
+int ui_color_prep_at(int x, int y)
+{
+    int i = grid_hit(x, y, CS_PREP_Y, 2);
+    return (i >= 0 && i < CP_PREP_COUNT) ? i : -1;
 }
 
 static int slider_value_range(int which, int *lo, int *hi)
@@ -265,49 +288,43 @@ int ui_sel_hit(int x, int y)
     return SB_MOVE + i;
 }
 
-/* ---------------------------------------------------------------- menus */
+/* the indicator box on the canvas, in whichever corner it was parked */
+static int box_x(const cp_app *a)
+{
+    return a->box_side ? (SCREEN_W - UI_BOX_W - 2) : 2;
+}
+
+int ui_box_hit(const cp_app *a, int x, int y)
+{
+    int bx = box_x(a);
+    return (x >= bx && x < bx + UI_BOX_W && y >= 2 && y < 2 + UI_BOX_H);
+}
+
+/* ---------------------------------------------------------- full screen menu */
 
 int ui_menu_hit(const cp_app *a, int x, int y)
 {
-    int mx = a->menu_side ? (SCREEN_W - MENU_W) : 0;
-
-    if (!a->menu_open)
-        return MI_NONE;
-    if (x < mx || x >= mx + MENU_W || y < 0 || y >= MENU_H)
-        return MI_NONE;
-    x -= mx;
-
-    if (y >= 2 && y < 22) {
-        if (x < MP_SWAP_W)
+    (void)a;
+    if (y >= 4 && y < 30) {
+        if (x < MN_SWAP_W + 8)
             return MI_SWAP;
-        if (x >= MENU_W - MP_CLOSE_W - 2)
+        if (x >= SCREEN_W - MN_CLOSE_W - 8)
             return MI_CLOSE;
         return MI_NONE;
     }
-    if (y >= MP_L1_Y && y < MP_L1_Y + MP_BTN_H)
-        return (x >= MP_BTN_X0 + MP_BTN_W + 4) ? MI_EYE1 : MI_L1;
-    if (y >= MP_L2_Y && y < MP_L2_Y + MP_BTN_H)
-        return (x >= MP_BTN_X0 + MP_BTN_W + 4) ? MI_EYE2 : MI_L2;
-    if (y >= MP_Y0 && y < MP_Y0 + MP_BTN_H) {
-        if (x < MP_BTN_X0 + MP_BTN_W)
+    if (y >= MN_ROW1_Y && y < MN_ROW1_Y + MN_ROW_H)
+        return (x >= 206) ? MI_EYE1 : MI_L1;
+    if (y >= MN_ROW2_Y && y < MN_ROW2_Y + MN_ROW_H)
+        return (x >= 206) ? MI_EYE2 : MI_L2;
+    if (y >= MN_BTN_Y && y < MN_BTN_Y + MN_BTN_H) {
+        if (x < 108)
             return MI_CLEAR;
-        return MI_MERGE;
+        if (x < 212)
+            return MI_MERGE;
+        return MI_SWITCH;
     }
-    if (y >= MP_Y1 && y < MP_Y1 + MP_BTN_H) {
-        if (x < MP_BTN_X0 + MP_BTN_W)
-            return MI_SWITCH;
-        return MI_HIDE;
-    }
-    if (y >= MP_Y2 && y < MP_Y2 + MP_BTN_H) {
-        if (x < MP_BTN_X0 + MP_BTN_W)
-            return MI_COLOR;
-        return MI_BRUSH;
-    }
-    if (y >= MP_EXIT_Y && y < MP_EXIT_Y + MP_EXIT_H) {
-        if (x < MENU_W / 2)
-            return MI_PTR;
+    if (y >= MN_EXIT_Y && y < MN_EXIT_Y + MN_EXIT_H)
         return MI_EXIT;
-    }
     return MI_NONE;
 }
 
@@ -364,29 +381,6 @@ static void draw_view_rect(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int 
     draw_grid(a, fb, x0, y0, x1, y1);
 }
 
-static void draw_ptr(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1)
-{
-    int sx, sy, d;
-
-    if (!a->ptr_on)
-        return;
-    ui_canvas_to_screen(a, a->ptr_x, a->ptr_y, &sx, &sy);
-    sx += a->zoom / 2;
-    sy += a->zoom / 2;
-    if (sx - 8 >= x1 || sx + 8 < x0 || sy - 8 >= y1 || sy + 8 < y0)
-        return;
-    if (sx < -8 || sy < -8 || sx > SCREEN_W + 8 || sy > VIEW_H + 8)
-        return;
-    for (d = -8; d <= 8; d++) {
-        if (d >= -3 && d <= 3)
-            continue;
-        ui_fill(fb, sx + d, sy, 1, 1, UI_FG);
-        ui_fill(fb, sx, sy + d, 1, 1, UI_FG);
-    }
-    ui_frame(fb, sx - 3, sy - 3, 7, 7, UI_BG2);
-    ui_fill(fb, sx, sy, 1, 1, UI_ACC);
-}
-
 static void draw_sel_marker(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1)
 {
     int rx0, ry0, rx1, ry1, i;
@@ -420,6 +414,13 @@ static void draw_sel_marker(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int
 
 /* ------------------------------------------------------------- main bar */
 
+static void text_center3(uint16_t *fb, int x, int y, int w,
+                         const char *s, uint16_t col, int scale)
+{
+    int tw = 4 * scale * (int)strlen(s);
+    ui_text(fb, x + (w - tw) / 2, y, s, col, scale);
+}
+
 static const char *BUTTON_LABELS[BTN_COUNT] = {
     "PEN", "ERS", "FIL", "PIK", "SEL", "PAN", "BRS", "COL"
 };
@@ -445,7 +446,7 @@ static void draw_bar(cp_app *a, uint16_t *fb)
         ui_fill(fb, x + 1, ROW1_Y + 1, BTN_W - 2, ROW1_H - 2, active ? 0x39E7 : UI_BG);
         if (active)
             ui_frame(fb, x + 1, ROW1_Y + 1, BTN_W - 2, ROW1_H - 2, UI_FG);
-        text_center(fb, x, ROW1_Y + 6, BTN_W, BUTTON_LABELS[i], UI_FG, 2);
+        text_center3(fb, x, ROW1_Y + 6, BTN_W, BUTTON_LABELS[i], UI_FG, 2);
     }
 
     for (i = 0; i < CP_SLOTS; i++) {
@@ -461,110 +462,113 @@ static void draw_bar(cp_app *a, uint16_t *fb)
     ui_fill(fb, 0, ROW1_Y, SCREEN_W, 1, UI_FG);
 }
 
-/* the top-left box: status + the menu button the user asked for */
+/* the indicator box the user taps to open the menu */
 static void draw_menu_box(cp_app *a, uint16_t *fb)
 {
-    char l1[24], l2[32];
+    int x = box_x(a);
+    char l2[20];
 
-    cp_fmt(l1, sizeof(l1), "MENU L%d", a->cv.active + 1);
-    cp_fmt(l2, sizeof(l2), "%dX %dP A%d%s", a->zoom, a->size, a->opacity,
-             a->vis[a->cv.active] ? "" : " HID");
-    ui_fill(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
-    ui_frame(fb, 2, 2, UI_BOX_W, UI_BOX_H, UI_FG);
-    ui_text(fb, 7, 6, l1, UI_FG, 2);
-    ui_text(fb, 7, 19, l2, UI_DIM, 1);
+    cp_fmt(l2, sizeof(l2), "L%d %dX%s", a->cv.active + 1, a->zoom,
+           a->vis[a->cv.active] ? "" : " HID");
+    ui_fill(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
+    ui_frame(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_FG);
+    ui_text(fb, x + 6, 6, "MENU", UI_FG, 2);
+    ui_text(fb, x + 6, 19, l2, UI_DIM, 1);
 }
+
+/* ------------------------------------------------------- full screen menu */
 
 static void panel_button(uint16_t *fb, int x, int y, int w, int h,
                          const char *label, uint16_t bg, uint16_t fg)
 {
     ui_fill(fb, x, y, w, h, bg);
     ui_frame(fb, x, y, w, h, UI_DIM);
-    text_center(fb, x, y + (h - 10) / 2, w, label, fg, 2);
+    text5_center(fb, x, y + (h - 14) / 2, w, label, fg, 2);
 }
 
-static void draw_preview(cp_app *a, uint16_t *fb, int px, int py)
+/* one layer over paper, scaled down: the menu shows what each layer holds */
+static void draw_layer_thumb(cp_app *a, uint16_t *fb, int layer,
+                             int x0, int y0, int w, int h)
 {
+    const cp_layer *L = &a->cv.l[layer];
     int x, y;
-    for (y = 0; y < MP_PREV_H; y++) {
-        int cy = y * CP_H / MP_PREV_H;
-        for (x = 0; x < MP_PREV_W; x++) {
-            int cx = x * CP_W / MP_PREV_W;
-            fb[(size_t)(py + y) * SCREEN_W + px + x] = a->cache[(size_t)cy * CP_W + cx];
+
+    for (y = 0; y < h; y++) {
+        int cy = y * CP_H / h;
+        for (x = 0; x < w; x++) {
+            int cx = x * CP_W / w;
+            size_t i = (size_t)cy * CP_W + cx;
+            uint16_t c;
+            int al = L->a[i];
+            if (al == 0)
+                c = BG_COLOR;
+            else if (al >= 255)
+                c = L->col[i];
+            else {
+                uint16_t oc;
+                uint8_t oa;
+                canvas_over(L->col[i], al, BG_COLOR, 255, &oc, &oa);
+                c = oc;
+            }
+            fb[(size_t)(y0 + y) * SCREEN_W + x0 + x] = c;
         }
     }
-    ui_frame(fb, px - 1, py - 1, MP_PREV_W + 2, MP_PREV_H + 2, UI_FG);
 }
 
-static void draw_menu_panel(cp_app *a, uint16_t *fb)
+static void ui_render_menu(cp_app *a)
 {
     static const char *HELP[] = {
-        "1 PEN 2 ERS 3 FILL",
-        "4 PIK 5 SEL 6 PAN",
-        "+/- BRUSH SIZE",
-        "EXE ZOOM  ARROWS PAN",
-        "= LAYER  X SHOW/HIDE",
-        "TAP PAN = ZOOM POINTER",
-        "Z UNDO   ^ REDO",
-        "7 SAVE 8 LOAD 9 BMP",
-        "SEL: DRAG A BOX THEN",
-        "MOVE COPY CUT DEL ROT"
+        "1-6   PENCIL ERASER FILL PICK SELECT PAN",
+        "+/-   BRUSH SIZE",
+        "EXE   ZOOM      ARROWS  PAN",
+        "=     SWITCH THE ACTIVE LAYER",
+        "X     SHOW OR HIDE THE ACTIVE LAYER",
+        "Z / ^ UNDO / REDO",
+        "7 8 9 SAVE / LOAD / EXPORT BMP",
+        "0 OR CLEAR  OPEN THIS MENU",
+        "SWAP  MOVES THE MENU BOX CORNER"
     };
-    int mx = a->menu_side ? (SCREEN_W - MENU_W) : 0;
+    uint16_t *fb = plat_fb();
     int i;
-    char buf[40];
+    char buf[24];
 
-    ui_fill(fb, mx + 1, 1, MENU_W - 2, MENU_H - 2, UI_BG);
-    ui_frame(fb, mx, 0, MENU_W, MENU_H, UI_FG);
+    ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
+    ui_text5(fb, 118, 12, "MENU", UI_ACC, 2);
+    panel_button(fb, 8, 4, MN_SWAP_W, 26, "SWAP", UI_BTN, UI_FG);
+    panel_button(fb, SCREEN_W - MN_CLOSE_W - 8, 4, MN_CLOSE_W, 26, "X", UI_ACC, UI_FG);
 
-    panel_button(fb, mx + 2, 2, MP_SWAP_W, 20, "SWAP", 0x2945, UI_FG);
-    ui_text(fb, mx + MENU_W / 2 - 20, 6, "MENU", UI_ACC, 2);
-    panel_button(fb, mx + MENU_W - MP_CLOSE_W - 2, 2, MP_CLOSE_W, 20, "X", UI_ACC, UI_FG);
-
-    cp_fmt(buf, sizeof(buf), "L%d %s %dX %dPX", a->cv.active + 1,
-             a->vis[a->cv.active] ? "ON" : "OFF", a->zoom, a->size);
-    ui_text(fb, mx + 6, MP_STAT_Y, buf, UI_DIM, 1);
-
-    draw_preview(a, fb, mx + MP_PREV_X, MP_PREV_Y);
-
-    /* layer rows */
     for (i = 0; i < CP_LAYERS; i++) {
-        int y = (i == 0) ? MP_L1_Y : MP_L2_Y;
-        char lbl[8];
-        cp_fmt(lbl, sizeof(lbl), "L%d", i + 1);
-        panel_button(fb, mx + MP_BTN_X0, y, MP_BTN_W, MP_BTN_H, lbl,
-                     a->cv.active == i ? 0x39E7 : 0x2104,
-                     a->cv.active == i ? UI_FG : UI_DIM);
-        panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, y, MP_BTN_W, MP_BTN_H,
-                     a->vis[i] ? "EYE ON" : "EYE OFF", 0x2104,
+        int ry = (i == 0) ? MN_ROW1_Y : MN_ROW2_Y;
+        draw_layer_thumb(a, fb, i, 14, ry, MN_THUMB_W, MN_THUMB_H);
+        ui_frame(fb, 13, ry - 1, MN_THUMB_W + 2, MN_THUMB_H + 2,
+                 a->cv.active == i ? UI_ON : UI_DIM);
+        cp_fmt(buf, sizeof(buf), "L%d", i + 1);
+        ui_text5(fb, 92, ry + 6, buf, a->cv.active == i ? UI_ON : UI_FG, 3);
+        ui_text5(fb, 92, ry + 44, a->vis[i] ? "VISIBLE" : "HIDDEN", UI_DIM, 2);
+        if (a->cv.active == i)
+            ui_text5(fb, 92, ry + 66, "ACTIVE", UI_ON, 1);
+        panel_button(fb, 208, ry + 32, 100, 28,
+                     a->vis[i] ? "EYE ON" : "EYE OFF", UI_BTN,
                      a->vis[i] ? UI_ON : UI_DIM);
     }
 
-    panel_button(fb, mx + MP_BTN_X0, MP_Y0, MP_BTN_W, MP_BTN_H, "CLEAR", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, MP_Y0, MP_BTN_W, MP_BTN_H,
-                 "MERGE", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0, MP_Y1, MP_BTN_W, MP_BTN_H, "SWITCH", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, MP_Y1, MP_BTN_W, MP_BTN_H,
-                 "HIDE", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0, MP_Y2, MP_BTN_W, MP_BTN_H, "COLOR", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, MP_Y2, MP_BTN_W, MP_BTN_H,
-                 "BRUSH", 0x2104, UI_FG);
+    panel_button(fb, 8, MN_BTN_Y, 96, MN_BTN_H, "CLEAR", UI_BTN, UI_FG);
+    panel_button(fb, 112, MN_BTN_Y, 96, MN_BTN_H, "MERGE", UI_BTN, UI_FG);
+    panel_button(fb, 216, MN_BTN_Y, 96, MN_BTN_H, "SWITCH", UI_BTN, UI_FG);
 
     for (i = 0; i < (int)(sizeof(HELP) / sizeof(HELP[0])); i++)
-        ui_text(fb, mx + 6, MP_HELP_Y + i * 8, HELP[i], UI_DIM, 1);
+        ui_text5(fb, 10, MN_HELP_Y + i * 14, HELP[i], UI_DIM, 1);
 
-    ui_fill(fb, mx + 4, MP_EXIT_Y - 6, MENU_W - 8, 1, UI_DIM);
-    panel_button(fb, mx + MP_BTN_X0, MP_EXIT_Y, MP_BTN_W, MP_BTN_H,
-                 a->ptr_on ? "PTR ON" : "PTR OFF", 0x2104, UI_FG);
-    panel_button(fb, mx + MP_BTN_X0 + MP_BTN_W + 4, MP_EXIT_Y, MP_BTN_W,
-                 MP_BTN_H, "EXIT", 0xA000, UI_FG);
-    ui_text(fb, mx + 6, MP_EXIT_Y + 28, "CP PAINT C  1.2.4", UI_DIM, 1);
+    panel_button(fb, 8, MN_EXIT_Y, SCREEN_W - 16, MN_EXIT_H, "EXIT", 0xA000, UI_FG);
+    ui_text5(fb, 10, MN_EXIT_Y + 42, "CP PAINT-C 1.3", UI_DIM, 1);
+    ui_text5(fb, 10, MN_EXIT_Y + 54, "TAP THE BOX IN THE CANVAS CORNER ANY TIME",
+             UI_DIM, 1);
 }
 
 /* ---- selection action bar ---- */
 
 static const char *SEL_LABELS[SELBAR_ACTIONS] = {
-    "MOVE", "COPY", "CUT", "DEL", "ROT", "PASTE", "DONE"
+    "MOVE", "COPY", "CUT", "DEL", "PASTE", "DONE"
 };
 
 static void draw_sel_bar(cp_app *a, uint16_t *fb)
@@ -578,12 +582,41 @@ static void draw_sel_bar(cp_app *a, uint16_t *fb)
         int x = i * SELBTN_W;
         ui_fill(fb, x + 1, SELBAR_Y + 2, SELBTN_W - 2, SELBAR_H - 4, UI_BG);
         ui_frame(fb, x + 1, SELBAR_Y + 2, SELBTN_W - 2, SELBAR_H - 4, UI_DIM);
-        text_center(fb, x, SELBAR_Y + 7, SELBTN_W, SEL_LABELS[i],
-                    (i == 0) ? UI_ON : UI_FG, 1);
+        text5_center(fb, x, SELBAR_Y + 7, SELBTN_W, SEL_LABELS[i],
+                     (i == 0) ? UI_ON : UI_FG, 1);
     }
 }
 
 /* ---------------------------------------------------------- colour screen */
+
+static const cp_color PREP[CP_PREP_COUNT] = {
+    { 0x0000, 255 },   /* black       */
+    { 0xFFDF, 255 },   /* white       */
+    { 0x0000, 0 },     /* transparent */
+    { 0xF800, 255 },   /* red         */
+    { 0xFC00, 255 },   /* orange      */
+    { 0xFFC0, 255 },   /* yellow      */
+    { 0x07C0, 255 },   /* green       */
+    { 0x07DF, 255 },   /* cyan        */
+    { 0x001F, 255 },   /* blue        */
+    { 0x801F, 255 },   /* purple      */
+    { 0xF81F, 255 },   /* magenta     */
+    { 0xFC1F, 255 },   /* pink        */
+    { 0x7BE0, 255 },   /* olive       */
+    { 0x451F, 255 },   /* sky         */
+    { 0xC618, 255 },   /* light grey  */
+    { 0x4208, 255 }    /* dark grey   */
+};
+
+void ui_color_prep_get(int i, cp_color *out)
+{
+    if (i < 0 || i >= CP_PREP_COUNT) {
+        out->col = 0;
+        out->a = 0;
+        return;
+    }
+    *out = PREP[i];
+}
 
 static int bar_value_to_x(int value, int max)
 {
@@ -641,88 +674,74 @@ static void color_mark(uint16_t *fb, cp_app *a, int bar, int y)
     ui_fill(fb, x, y - 2, 1, CS_H_H + 4, UI_FG);
 }
 
-static void color_mode_button(uint16_t *fb, cp_app *a)
-{
-    ui_fill(fb, 248, 2, 64, 20, UI_BG);
-    ui_frame(fb, 248, 2, 64, 20, UI_FG);
-    ui_text(fb, 258, 7, a->ce.mode == 0 ? "HSV" : "RGB", UI_FG, 2);
-}
-
 static void ui_render_color(cp_app *a)
 {
-    static const char *LBL_H[3] = {"H", "S", "V"};
-    static const char *LBL_R[3] = {"R", "G", "B"};
+    static const char *LBL_H[3] = { "H", "S", "V" };
+    static const char *LBL_R[3] = { "R", "G", "B" };
     uint16_t *fb = plat_fb();
     uint16_t cur = a->ce.a ? col_rgb555_to_565(a->ce.r, a->ce.g, a->ce.b) : 0xFFFFu;
     char text[40];
     int i;
 
     ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
-    ui_text(fb, 8, 4, "COLOR", UI_ACC, 2);
-    color_mode_button(fb, a);
+    ui_text5(fb, 10, 8, "COLOR", UI_ACC, 2);
+    ui_fill(fb, 238, 6, 74, 22, UI_BG);
+    ui_frame(fb, 238, 6, 74, 22, UI_FG);
+    text5_center(fb, 238, 10, 74, a->ce.mode == 0 ? "HSV" : "RGB", UI_FG, 2);
 
     for (i = 1; i <= 3; i++) {
         int y = CS_H_Y + (i - 1) * 32;
-        ui_text(fb, 8, y + 8, a->ce.mode == 0 ? LBL_H[i - 1] : LBL_R[i - 1],
-                UI_DIM, 2);
+        ui_text5(fb, 10, y + 5, a->ce.mode == 0 ? LBL_H[i - 1] : LBL_R[i - 1],
+                 UI_DIM, 2);
         color_bar(fb, a, i, y);
         color_mark(fb, a, i, y);
     }
 
     if (a->ce.a) {
-        ui_fill(fb, 8, CS_PREV_Y, CS_PREV_S, CS_PREV_S, cur);
-        ui_frame(fb, 7, CS_PREV_Y - 1, CS_PREV_S + 2, CS_PREV_S + 2, UI_FG);
-        cp_fmt(text, sizeof(text), "R %d", a->ce.r);
-        ui_text(fb, 90, CS_PREV_Y + 6, text, UI_FG, 2);
-        cp_fmt(text, sizeof(text), "G %d", a->ce.g);
-        ui_text(fb, 90, CS_PREV_Y + 26, text, UI_FG, 2);
-        cp_fmt(text, sizeof(text), "B %d", a->ce.b);
-        ui_text(fb, 90, CS_PREV_Y + 46, text, UI_FG, 2);
-        ui_text(fb, 90, CS_PREV_Y + 66, a->ce.mode == 0 ? "HSV" : "0-31", UI_DIM, 1);
+        ui_fill(fb, 10, CS_PREV_Y, CS_PREV_S, CS_PREV_S, cur);
+        ui_frame(fb, 9, CS_PREV_Y - 1, CS_PREV_S + 2, CS_PREV_S + 2, UI_FG);
+        cp_fmt(text, sizeof(text), "R%d G%d B%d", a->ce.r, a->ce.g, a->ce.b);
+        ui_text5(fb, 66, CS_PREV_Y + 8, text, UI_FG, 2);
+        ui_text5(fb, 66, CS_PREV_Y + 30, a->ce.mode == 0 ? "HSV BARS" : "0-31 PER CHANNEL",
+                 UI_DIM, 1);
     } else {
         cp_color tc;
         tc.col = 0;
         tc.a = 0;
-        ui_swatch(fb, 8, CS_PREV_Y, CS_PREV_S, CS_PREV_S, &tc);
-        ui_frame(fb, 7, CS_PREV_Y - 1, CS_PREV_S + 2, CS_PREV_S + 2, UI_FG);
-        ui_text(fb, 90, CS_PREV_Y + 20, "TRANSPARENT", UI_FG, 2);
-        ui_text(fb, 90, CS_PREV_Y + 44, "PAINTS ALPHA 0", UI_DIM, 1);
+        ui_swatch(fb, 10, CS_PREV_Y, CS_PREV_S, CS_PREV_S, &tc);
+        ui_frame(fb, 9, CS_PREV_Y - 1, CS_PREV_S + 2, CS_PREV_S + 2, UI_FG);
+        ui_text5(fb, 68, CS_PREV_Y + 8, "TRANSPARENT", UI_FG, 2);
+        ui_text5(fb, 68, CS_PREV_Y + 28, "PAINTS ALPHA 0", UI_DIM, 1);
     }
 
-    ui_text(fb, 8, CS_SLOT_Y0 - 14, "SLOTS", UI_DIM, 1);
+    ui_text5(fb, 10, CS_PREP_Y - 14, "SELECT", UI_DIM, 1);
+    for (i = 0; i < CP_PREP_COUNT; i++) {
+        int x = 8 + (i % 8) * CS_CELL_W;
+        int y = CS_PREP_Y + (i / 8) * CS_CELL_H;
+        ui_swatch(fb, x, y, CS_CELL_W - 2, CS_CELL_H - 2, &PREP[i]);
+        ui_frame(fb, x - 1, y - 1, CS_CELL_W, CS_CELL_H, UI_DIM);
+    }
+
+    ui_text5(fb, 10, CS_SLOT_Y - 14, "MY COLORS", UI_DIM, 1);
     for (i = 0; i < CP_SLOTS; i++) {
-        int x = 8 + (i % 8) * CS_SLOT_W;
-        int y = CS_SLOT_Y0 + (i / 8) * CS_SLOT_H;
-        ui_swatch(fb, x, y, CS_SLOT_W - 2, CS_SLOT_H - 2, &a->pal.slot[i]);
-        ui_frame(fb, x - 1, y - 1, CS_SLOT_W + 1, CS_SLOT_H + 1,
+        int x = 8 + (i % 8) * CS_CELL_W;
+        int y = CS_SLOT_Y + (i / 8) * CS_CELL_H;
+        ui_swatch(fb, x, y, CS_CELL_W - 2, CS_CELL_H - 2, &a->pal.slot[i]);
+        ui_frame(fb, x - 1, y - 1, CS_CELL_W, CS_CELL_H,
                  (i == a->pal.edit) ? UI_ACC : UI_DIM);
     }
 
-    ui_fill(fb, 8, CS_T_Y, 96, CS_T_H, UI_BG);
-    ui_frame(fb, 8, CS_T_Y, 96, CS_T_H, UI_FG);
-    ui_text(fb, 30, CS_T_Y + 14, "TRANS", UI_FG, 2);
-
-    ui_fill(fb, 112, CS_T_Y, 96, CS_T_H, UI_BG);
-    ui_frame(fb, 112, CS_T_Y, 96, CS_T_H, UI_FG);
-    ui_text(fb, 128, CS_T_Y + 14, "CLR LAY", UI_FG, 2);
-
-    ui_fill(fb, 216, CS_T_Y, 96, CS_T_H, UI_BG);
-    ui_frame(fb, 216, CS_T_Y, 96, CS_T_H, UI_FG);
-    ui_text(fb, 236, CS_T_Y + 14, "BASE", UI_FG, 2);
-
-    ui_text(fb, 8, 348, "TRANS = ERASE (ALPHA 0)", UI_DIM, 1);
-    ui_text(fb, 8, 360, "OPACITY 0 ALSO ERASES", UI_DIM, 1);
-    ui_text(fb, 8, 372, "CLR LAY: LAYER -> CLEAR", UI_DIM, 1);
-    ui_text(fb, 8, 384, "BASE: FILL THE LAYER", UI_DIM, 1);
-    ui_text(fb, 8, 396, "WITH THE PAPER COLOUR", UI_DIM, 1);
+    ui_text5(fb, 10, 344, "TAP A SWATCH TO LOAD IT, OK STORES IT", UI_DIM, 1);
+    ui_text5(fb, 10, 356, "INTO THE SELECTED MY COLORS SLOT", UI_DIM, 1);
+    ui_text5(fb, 10, 368, "TRANSPARENT PAINTS (ERASES) ALPHA 0", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 40, CS_BTN_Y + 19, "CANCEL", UI_FG, 2);
+    text5_center(fb, 8, CS_BTN_Y + 17, 144, "CANCEL", UI_FG, 2);
 
     ui_fill(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_ACC);
     ui_frame(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 208, CS_BTN_Y + 19, "OK", 0xFFFF, 2);
+    text5_center(fb, 168, CS_BTN_Y + 17, 144, "OK", 0xFFFF, 2);
 }
 
 /* ---------------------------------------------------------- brush screen */
@@ -739,12 +758,12 @@ static int brush_get(const cp_app *a, int which)
 
 static void ui_render_brush(cp_app *a)
 {
-    static const char *NAMES[BR_COUNT] = {"SIZE", "SPACING", "OPACITY", "FLOW"};
+    static const char *NAMES[BR_COUNT] = { "SIZE", "SPACING", "OPACITY", "FLOW" };
     uint16_t *fb = plat_fb();
     int i;
 
     ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
-    ui_text(fb, 8, 4, "BRUSH", UI_ACC, 2);
+    ui_text5(fb, 10, 8, "BRUSH", UI_ACC, 2);
 
     for (i = 0; i < BR_COUNT; i++) {
         int y = BS_ROW_Y0 + i * BS_ROW_H;
@@ -753,9 +772,9 @@ static void ui_render_brush(cp_app *a)
         char buf[8];
 
         slider_value_range(i, &lo, &hi);
-        ui_text(fb, 8, y, NAMES[i], a->br_sel == i ? UI_ACC : UI_FG, 2);
+        ui_text5(fb, 10, y, NAMES[i], a->br_sel == i ? UI_ACC : UI_FG, 2);
         cp_fmt(buf, sizeof(buf), "%d", val);
-        ui_text(fb, 270, y, buf, UI_FG, 2);
+        ui_text5(fb, 280, y, buf, UI_FG, 2);
 
         ui_fill(fb, 8, y + 18, 304, BS_TRACK_H, UI_BG);
         ui_frame(fb, 7, y + 17, 306, BS_TRACK_H + 2, UI_DIM);
@@ -764,18 +783,17 @@ static void ui_render_brush(cp_app *a)
         ui_fill(fb, 8 + pos - 3, y + 18, 7, BS_TRACK_H, UI_FG);
     }
 
-    ui_text(fb, 8, 372, "OPACITY = HOW MUCH ONE STROKE", UI_DIM, 1);
-    ui_text(fb, 8, 384, "CAN EVER COVER (THE CEILING)", UI_DIM, 1);
-    ui_text(fb, 8, 396, "FLOW = HOW MUCH EACH STAMP ADDS", UI_DIM, 1);
-    ui_text(fb, 8, 408, "OPACITY 0 = ERASE", UI_DIM, 1);
+    ui_text5(fb, 10, 376, "OPACITY = THE CEILING OF ONE STROKE", UI_DIM, 1);
+    ui_text5(fb, 10, 388, "FLOW = HOW MUCH EVERY STAMP ADDS", UI_DIM, 1);
+    ui_text5(fb, 10, 400, "OPACITY 0 PAINTS TRANSPARENCY", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 40, CS_BTN_Y + 19, "CANCEL", UI_FG, 2);
+    text5_center(fb, 8, CS_BTN_Y + 17, 144, "CANCEL", UI_FG, 2);
 
     ui_fill(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_ACC);
     ui_frame(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 208, CS_BTN_Y + 19, "OK", 0xFFFF, 2);
+    text5_center(fb, 168, CS_BTN_Y + 17, 144, "OK", 0xFFFF, 2);
 }
 
 /* ------------------------------------------------------------ file dialog */
@@ -819,29 +837,29 @@ int ui_file_hit(const cp_app *a, int x, int y, int *ch)
 static void file_field(uint16_t *fb, cp_app *a)
 {
     int n = (int)strlen(a->fname);
-    int tx = 12;
+    int tx = 14;
+    int shown = n;
 
-    ui_fill(fb, 8, FILE_FIELD_Y, 304, 30, UI_BG2);
-    ui_frame(fb, 7, FILE_FIELD_Y - 1, 306, 32, UI_FG);
-    if (n > 18) {
-        ui_text(fb, tx, FILE_FIELD_Y + 8, a->fname + (n - 18), UI_FG, 2);
-        n = 18;
+    ui_fill(fb, 8, FILE_FIELD_Y, 304, 32, UI_BG);
+    ui_frame(fb, 7, FILE_FIELD_Y - 1, 306, 34, UI_FG);
+    if (n > 24) {                       /* keep the tail visible */
+        ui_text5(fb, tx, FILE_FIELD_Y + 9, a->fname + (n - 24), UI_FG, 2);
+        shown = 24;
     } else {
-        ui_text(fb, tx, FILE_FIELD_Y + 8, a->fname, UI_FG, 2);
+        ui_text5(fb, tx, FILE_FIELD_Y + 9, a->fname, UI_FG, 2);
     }
-    ui_fill(fb, tx + n * 8 + 2, FILE_FIELD_Y + 6, 6, 16, UI_ACC);
-    ui_text(fb, 250, 8, a->file_fresh ? "NEW" : "NAME", UI_DIM, 1);
+    ui_fill(fb, tx + shown * 12 + 1, FILE_FIELD_Y + 7, 3, 18, UI_ACC);
 }
 
 static void ui_render_file(cp_app *a)
 {
-    static const char *MODE[3] = {"SAVE", "LOAD", "BMP"};
+    static const char *MODE[3] = { "SAVE", "LOAD", "BMP" };
     uint16_t *fb = plat_fb();
     int r, c;
 
     ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
-    ui_text(fb, 8, 4, "FILE", UI_ACC, 2);
-    ui_text(fb, 200, 6, MODE[a->file_mode], UI_FG, 2);
+    ui_text5(fb, 10, 8, "FILE", UI_ACC, 2);
+    ui_text5(fb, 244, 8, MODE[a->file_mode], UI_FG, 2);
 
     file_field(fb, a);
 
@@ -854,8 +872,8 @@ static void ui_render_file(cp_app *a)
             ui_fill(fb, x + 1, y + 1, FILE_CELL_W - 2, FILE_ROW_H - 2, UI_BG);
             ui_frame(fb, x, y, FILE_CELL_W, FILE_ROW_H, UI_DIM);
             if (r == 1 && c == 9) {
-                ui_text(fb, x + 2, y + 13, a->file_caps ? "AA" : "aa",
-                        a->file_caps ? UI_ON : UI_DIM, 2);
+                text5_center(fb, x, y + 12, FILE_CELL_W,
+                             a->file_caps ? "A" : "a", a->file_caps ? UI_ON : UI_DIM, 2);
                 continue;
             }
             if (c >= (int)strlen(FILE_ROWS[r]))
@@ -868,40 +886,39 @@ static void ui_render_file(cp_app *a)
                     label[0] = base;
             }
             label[1] = 0;
-            text_center(fb, x, y + 12, FILE_CELL_W, label, UI_FG, 2);
+            text5_center(fb, x, y + 12, FILE_CELL_W, label, UI_FG, 2);
         }
     }
 
     ui_fill(fb, 0, FILE_DEL_Y, SCREEN_W, FILE_DEL_H, UI_BG);
     ui_frame(fb, 0, FILE_DEL_Y, SCREEN_W, FILE_DEL_H, UI_DIM);
-    ui_text(fb, 136, FILE_DEL_Y + 13, "DEL", UI_FG, 2);
+    text5_center(fb, 0, FILE_DEL_Y + 12, SCREEN_W, "DEL", UI_FG, 2);
 
-    ui_text(fb, 8, 264, "QWERTY KEYBOARD", UI_DIM, 1);
-    ui_text(fb, 8, 276, "AA/aa TOGGLES CASE", UI_DIM, 1);
-    ui_text(fb, 8, 288, "PC: TYPE .BMP TO LOAD", UI_DIM, 1);
-    ui_text(fb, 8, 300, "AN IMAGE INTO THE LAYER", UI_DIM, 1);
+    ui_text5(fb, 10, 300, "QWERTY KEYBOARD, A/a CHANGES THE CASE", UI_DIM, 1);
+    ui_text5(fb, 10, 312, "NAME A .BMP TO LOAD IT AS AN IMAGE", UI_DIM, 1);
+    ui_text5(fb, 10, 324, "ENTER CONFIRMS ON THE PC KEYBOARD", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 40, CS_BTN_Y + 19, "CANCEL", UI_FG, 2);
+    text5_center(fb, 8, CS_BTN_Y + 17, 144, "CANCEL", UI_FG, 2);
 
     ui_fill(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_ACC);
     ui_frame(fb, 168, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
-    ui_text(fb, 208, CS_BTN_Y + 19, "OK", 0xFFFF, 2);
+    text5_center(fb, 168, CS_BTN_Y + 17, 144, "OK", 0xFFFF, 2);
 }
 
 /* --------------------------------------------------------------- toast */
 
 static void draw_toast(cp_app *a, uint16_t *fb)
 {
-    int w = 288, h = 60;
+    int w = 288, h = 64;
     int x = (SCREEN_W - w) / 2;
     int y = (VIEW_H - h) / 2;
 
     ui_fill(fb, x, y, w, h, 0x0000);
     ui_frame(fb, x, y, w, h, UI_FG);
-    ui_text(fb, x + 12, y + 12, a->toast, UI_FG, 2);
-    ui_text(fb, x + 12, y + 36, "TAP TO CLOSE", UI_DIM, 1);
+    text5_center(fb, x, y + 10, w, a->toast, UI_FG, 2);
+    text5_center(fb, x, y + 38, w, "TAP TO CLOSE", UI_DIM, 1);
 }
 
 /* ---------------------------------------------------------------- render */
@@ -913,10 +930,12 @@ void ui_render_rect(cp_app *a, int x0, int y0, int x1, int y1)
 
     if (x0 < x1 && y0 < vy1) {
         draw_view_rect(a, fb, x0, y0, x1, vy1);
-        draw_ptr(a, fb, x0, y0, x1, vy1);
         draw_sel_marker(a, fb, x0, y0, x1, vy1);
-        if (!a->menu_open && x0 < UI_BOX_W + 2 && y0 < UI_BOX_H + 2)
-            draw_menu_box(a, fb);
+        {
+            int bx = box_x(a);
+            if (x1 > bx && x0 < bx + UI_BOX_W && vy1 > 2 && y0 < 2 + UI_BOX_H)
+                draw_menu_box(a, fb);
+        }
     }
     if (y1 > VIEW_H && y0 < SCREEN_H)
         draw_bar(a, fb);                 /* the strip is cheap and uniform */
@@ -926,26 +945,18 @@ void ui_render(cp_app *a)
 {
     uint16_t *fb = plat_fb();
 
-    if (a->screen == SCREEN_COLOR) {
-        ui_render_color(a);
-        return;
-    }
-    if (a->screen == SCREEN_BRUSH) {
-        ui_render_brush(a);
-        return;
-    }
-    if (a->screen == SCREEN_FILE) {
-        ui_render_file(a);
-        return;
+    switch (a->screen) {
+    case SCREEN_MENU:  ui_render_menu(a);  return;
+    case SCREEN_COLOR: ui_render_color(a); return;
+    case SCREEN_BRUSH: ui_render_brush(a); return;
+    case SCREEN_FILE:  ui_render_file(a);  return;
+    default: break;
     }
 
     draw_view_rect(a, fb, 0, 0, SCREEN_W, VIEW_H);
-    draw_ptr(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_sel_marker(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_sel_bar(a, fb);
     draw_menu_box(a, fb);
-    if (a->menu_open)
-        draw_menu_panel(a, fb);
     draw_bar(a, fb);
     if (a->toast_on)
         draw_toast(a, fb);

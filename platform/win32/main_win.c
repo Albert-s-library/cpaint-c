@@ -43,6 +43,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                 app_render(&app);
             continue;
         }
+        if (app.toast_on) {
+            plat_sleep(40);
+            app_tick(&app);
+            if (app.dirty)
+                app_render(&app);
+            continue;
+        }
         if (!plat_poll(&ev))
             break;                      /* window closed */
         do {

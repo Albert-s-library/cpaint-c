@@ -5,7 +5,7 @@
 #include "core.h"
 #include "plat.h"
 
-enum { SCREEN_MAIN = 0, SCREEN_COLOR, SCREEN_BRUSH, SCREEN_FILE };
+enum { SCREEN_MAIN = 0, SCREEN_MENU, SCREEN_COLOR, SCREEN_BRUSH, SCREEN_FILE };
 enum { FILE_SAVE = 0, FILE_LOAD, FILE_BMP };
 
 enum { BR_SIZE = 0, BR_SPACING, BR_OPACITY, BR_FLOW, BR_COUNT };
@@ -14,6 +14,7 @@ enum { BR_SIZE = 0, BR_SPACING, BR_OPACITY, BR_FLOW, BR_COUNT };
 enum { SEL_NONE = 0, SEL_BAND, SEL_READY, SEL_FLOAT };
 
 #define TRAJ_MAX 48
+#define TOAST_TICKS 30          /* ~1.2 s of idle before a toast hides itself */
 
 typedef struct {
     int16_t x, y;
@@ -41,7 +42,7 @@ typedef struct {
     int cx0, cy0, cx1, cy1;
 
     int screen;
-    int menu_open, menu_side;
+    int box_side;           /* the MENU box: 0 = top left, 1 = top right */
 
     int tool;
     int zoom;               /* 2, 3, 4, 6, 8 */
@@ -58,9 +59,6 @@ typedef struct {
 
     int file_mode, file_fresh, file_caps;
     char fname[24];
-
-    /* zoom centre pointer */
-    int ptr_x, ptr_y, ptr_on;
 
     /* selection */
     int sel_state;
@@ -93,6 +91,7 @@ typedef struct {
 
     int quit;
     int toast_on;
+    int toast_ticks;
     char toast[40];
 } cp_app;
 
@@ -102,6 +101,7 @@ void app_event(cp_app *a, const cp_event *ev);
 void app_render(cp_app *a);        /* draw + present */
 void app_render_only(cp_app *a);   /* draw into framebuffer, no present */
 void app_pump(cp_app *a, int budget);
+void app_tick(cp_app *a);          /* call when the main loop is idle */
 int  app_pending(const cp_app *a);
 void app_repeat(cp_app *a, int key);
 

@@ -13,7 +13,7 @@
 
 #define CP_LAYERS 2
 #define CP_SLOTS 16         /* bottom colour slots */
-#define PAL_FIXED 3         /* slot 0 = black, 1 = white, 2 = transparent */
+#define PAL_FIXED 2         /* slot 0 = black, 1 = white, the rest are yours */
 #define UNDO_MAX_STEPS 8
 
 #define BG_COLOR 0xFFFFu    /* paper white, RGB565 */
