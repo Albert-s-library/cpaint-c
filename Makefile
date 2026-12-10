@@ -19,8 +19,9 @@ APP      = cpaint
 SH4_CC   = sh4a_nofpueb-elf-g++
 SH4_LD   = sh4a_nofpueb-elf-g++
 SH4_STRIP= sh4a_nofpueb-elf-strip
-SH4_FLAGS= -ffunction-sections -fdata-sections -Os -fno-exceptions -fno-rtti \
-           -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics
+SH4_FLAGS= -ffunction-sections -fdata-sections -Os -flto -fno-exceptions -fno-rtti \
+           -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics \
+           -fno-use-cxa-atexit
 SH4_CXX  = -x c++ -std=c++20
 
 # the official toolchain image has the SDK at /sdk

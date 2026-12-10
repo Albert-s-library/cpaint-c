@@ -33,19 +33,28 @@ jobs:
         run: |
           ls -l build/hh3/cpaint.hh3
           python3 - <<'PY'
-          import struct
+          import struct, sys
           d = open('build/hh3/cpaint.hh3', 'rb').read()
           phoff = struct.unpack_from('>I', d, 0x1c)[0]
           phentsize, phnum = struct.unpack_from('>HH', d, 0x2a)
-          total = 0
+          base = None
+          end = 0
           for i in range(phnum):
               p = struct.unpack_from('>IIIIIIII', d, phoff + i * phentsize)
               if p[0] == 1:
-                  total += p[4]
-          print('file size  : %6d bytes' % len(d))
-          print('loadable   : %6d bytes   (programme area is 65536)' % total)
-          if total > 65536:
-              print('::warning::loadable size exceeds the 64 KB programme area')
+                  if base is None:
+                      base = p[2]
+                  end = max(end, p[2] + p[5])
+          span = end - base
+          print('file      : %6d bytes' % len(d))
+          print('base      : %#010x' % base)
+          print('end       : %#010x  (RAM ends at 0x8cffffff)' % end)
+          print('app span  : %6d bytes of the 65536 byte app area' % span)
+          if span > 62000:
+              print('::error::app image is %d bytes, it does not fit the 64 KB app area' % span)
+              sys.exit(1)
+          if span > 60000:
+              print('::warning::app image is close to the 64 KB limit (%d bytes)' % span)
           PY
       - name: Upload artifact
         uses: actions/upload-artifact@v4

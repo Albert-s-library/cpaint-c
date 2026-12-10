@@ -94,7 +94,6 @@ typedef struct {
     int quit;
     int toast_on;
     char toast[40];
-    char status[64];
 } cp_app;
 
 int  app_init(cp_app *a);

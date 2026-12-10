@@ -354,12 +354,6 @@ int plat_size(plat_file *f)
     return f ? (int)f->size : -1;
 }
 
-const uint8_t *plat_map(plat_file *f)
-{
-    (void)f;
-    return NULL;
-}
-
 int plat_read_at(plat_file *f, int off, void *buf, int len)
 {
     if (!f || off < 0 || len < 0 || (long)off + len > f->size)

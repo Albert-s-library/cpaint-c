@@ -12,16 +12,15 @@ void plat_sleep(int ms);                /* used by the key auto-repeat  */
 int  plat_any_key_down(void);           /* for the arrow-key auto-repeat */
 
 /* ---- read-only file handle -------------------------------------------
- * The calculators's flash is memory mapped (File_GetAddr), so a file can be
- * parsed in place instead of being copied into a huge RAM buffer.  Where
- * that is not possible the handle falls back to seek+read.               */
+ * Files are read with seek+read: File_GetAddr() is documented as unsafe for
+ * fragmented files, so it is not used.  Only a row / block is in RAM at a
+ * time, never the whole file.                                            */
 typedef struct plat_file plat_file;
 
 plat_file *plat_open(const char *name);
 void       plat_close(plat_file *f);
 int        plat_size(plat_file *f);
 int        plat_read_at(plat_file *f, int off, void *buf, int len);
-const uint8_t *plat_map(plat_file *f);   /* NULL when not memory mapped */
 
 /* ---- write handle ----------------------------------------------------- */
 typedef struct plat_wfile plat_wfile;

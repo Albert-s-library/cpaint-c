@@ -16,7 +16,6 @@
 struct plat_file {
     int fd;
     int size;
-    const uint8_t *map;
 };
 
 struct plat_wfile {
@@ -189,33 +188,6 @@ static void storage_path(char *out, size_t n, const char *name)
 
 /* ------------------------------------------------------------- read files */
 
-/* Cross-check the memory mapped view against the file system before trusting
- * it: a fragmented file (or an OS that only hands out a window) would give us
- * wrong bytes in the middle of a photo.  Three probes are enough to catch it,
- * and a normal seek+read is the fallback. */
-static int map_matches(int fd, const uint8_t *map, int size)
-{
-    static const int frac[3] = { 0, 50, 100 };
-    uint8_t tmp[32];
-    int i;
-
-    if (!map || size <= 0)
-        return 0;
-    for (i = 0; i < 3; i++) {
-        int off = (int)((long)size * frac[i] / 100);
-        int n = size - off < 32 ? size - off : 32;
-        if (n <= 0)
-            continue;
-        if (File_Lseek(fd, off, FILE_SEEK_SET) < 0)
-            return 0;
-        if (File_Read(fd, tmp, n) != n)
-            return 0;
-        if (memcmp(tmp, map + off, (size_t)n) != 0)
-            return 0;
-    }
-    return 1;
-}
-
 plat_file *plat_open(const char *name)
 {
     char path[300];
@@ -235,7 +207,6 @@ plat_file *plat_open(const char *name)
     }
     f->fd = fd;
     f->size = -1;
-    f->map = NULL;
     memset(&st, 0, sizeof(st));
     if (File_Fstat(fd, &st) == FILE_OK)
         f->size = (int)st.fileSize;
@@ -243,13 +214,6 @@ plat_file *plat_open(const char *name)
         File_Close(fd);
         free(f);
         return NULL;
-    }
-    if (f->size > 0) {
-        const void *addr = NULL;
-        /* memory map the file: no RAM copy, no size limit (LazyFile style) */
-        if (File_GetAddr(fd, 0, &addr) == FILE_OK && addr &&
-            map_matches(fd, (const uint8_t *)addr, f->size))
-            f->map = (const uint8_t *)addr;
     }
     return f;
 }
@@ -267,11 +231,6 @@ int plat_size(plat_file *f)
     return f ? f->size : -1;
 }
 
-const uint8_t *plat_map(plat_file *f)
-{
-    return f ? f->map : NULL;
-}
-
 int plat_read_at(plat_file *f, int off, void *buf, int len)
 {
     int total = 0;
@@ -280,10 +239,6 @@ int plat_read_at(plat_file *f, int off, void *buf, int len)
         return -1;
     if (len == 0)
         return 0;
-    if (f->map) {
-        memcpy(buf, f->map + off, (size_t)len);
-        return len;
-    }
     if (File_Lseek(f->fd, off, FILE_SEEK_SET) < 0)
         return -1;
     while (total < len) {
