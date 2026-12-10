@@ -205,6 +205,12 @@ vbak 原本是系统存屏幕备份的地方，所以 `platform/hh3/main.c` 覆�
 
 CI 现在会检查链接地址必须是 `0x8C052800`、跨度不超过 300 KB，否则构建直接失败。
 
+## 商店提交包
+
+`store-submit/` 里是提交到 [ClassPad.Dev Store](https://classpaddev.github.io/store/) 的整套材料：
+`apps/cpaint-c.yml`、封面和 7 张 320×528 截图（路径已按商店要求摆好）、`README.md`（提交步骤）、
+`FEATURES.md`（中英功能底稿）、`check_submit.py`（按商店解析器规则做本地校验）。
+
 ## 目录
 
 ```

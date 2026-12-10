@@ -1,0 +1,60 @@
+id:          46
+slug:        cpaint-c
+name:        CPaint-C
+author:      Albert-s-library
+description: Native C paint app for the fx-CP400: two alpha layers, smooth brush, selection tools, BMP import and export.
+downloadUrl: https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3
+detailsUrl:  https://github.com/Albert-s-library/cpaint-c
+format:      .hh3
+image:       /store/images/cover/CPaintC.png
+position:    center
+screenshots:
+  - /store/images/cpaint-c/draw.png
+  - /store/images/cpaint-c/menu.png
+  - /store/images/cpaint-c/select.png
+  - /store/images/cpaint-c/color.png
+  - /store/images/cpaint-c/brush.png
+  - /store/images/cpaint-c/file.png
+  - /store/images/cpaint-c/zoom.png
+tags:
+  - Graphics
+  - Utility
+  - Drawing
+website: https://github.com/Albert-s-library/cpaint-c
+longDescription: |
+  CPaint-C is a native pixel paint program for the CASIO ClassPad II (fx-CP400), written in C against the Hollyhock-3 SDK. Two real alpha layers, brush settings that behave like a paint program, and a repaint path tuned for a 100 MHz machine so drawing keeps up with the stylus.
+
+  ## Features
+
+  - Two 8 bit alpha layers, each one can be hidden, cleared, merged or switched on its own
+  - Brush size, spacing, opacity and flow; opacity 0 paints transparency, which means it erases
+  - A transparent colour in the colour picker: paint with it or fill with it to clear areas
+  - Smooth strokes: sampled points are joined with a quadratic curve, and no sample is dropped
+  - Selection with move, copy, cut, delete and paste
+  - Zoom 2x to 8x with a pixel grid from 6x, 8 undo steps
+  - BMP import (1/4/8/16/24/32 bpp, paletted, top down or bottom up, any size) and BMP export
+  - Project files keep both layers
+
+  ## Controls
+
+  | Key | Action |
+  | --- | --- |
+  | 1 - 6 | Pencil, eraser, fill, colour picker, selection, pan |
+  | + / - | Brush size |
+  | EXE | Zoom |
+  | Arrow keys | Pan |
+  | = | Switch layer |
+  | x | Show or hide the active layer |
+  | z / ^ | Undo / redo |
+  | 7 / 8 / 9 | Save, load, export BMP |
+  | 0 or CLEAR | Open the menu (the power switch is inside) |
+
+  ## Requirements
+
+  - CASIO ClassPad II (fx-CP400) running HollyHock-3
+  - cpaint.hh3 in the root of the calculator storage, not in a sub folder
+  - About 1 MB of free space for drawings
+
+  ## Credits
+
+  Inspired by CPaint by Phoebe (PythonExtra). Built with the HollyHock-3 SDK and the ClassPad.Dev documentation.
