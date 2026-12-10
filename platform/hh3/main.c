@@ -21,6 +21,8 @@ static uint16_t *g_vram_bak;
 
 extern "C" void calcInit(void)
 {
+    if (g_vram_bak)                 /* both the weak SDK copy and ours can end up in .init_array */
+        return;
     g_vram_bak = (uint16_t *)malloc(VRAM_PIXELS * sizeof(uint16_t));
     if (!g_vram_bak)
         return;
