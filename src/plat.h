@@ -11,6 +11,10 @@ int  plat_poll_nowait(cp_event *ev);    /* 0 when nothing is pending    */
 void plat_sleep(int ms);                /* used by the key auto-repeat  */
 int  plat_any_key_down(void);           /* for the arrow-key auto-repeat */
 
+/* battery voltage in centivolts (574 = 5.74 V), -1 when the platform cannot
+ * tell.  Only called when the menu opens, so it may be a slow ADC read. */
+int  plat_battery_cv(void);
+
 /* ---- read-only file handle -------------------------------------------
  * Files are read with seek+read: File_GetAddr() is documented as unsafe for
  * fragmented files, so it is not used.  Only a row / block is in RAM at a

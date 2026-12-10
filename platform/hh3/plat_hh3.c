@@ -76,6 +76,42 @@ int plat_any_key_down(void)
     return Input_IsAnyKeyDown() ? 1 : 0;
 }
 
+/* ---- battery ----------------------------------------------------------
+ * sdk/os/misc.h declares Battery_GetVoltage as a *pointer* that the HollyHock
+ * loader fills in at run time, i.e. the readable value only exists once the
+ * OS has relocated it.  Declared here by hand (instead of including misc.h)
+ * so an older SDK image without the binding still compiles; CP_NO_BATTERY
+ * takes the gauge out of the image completely. */
+#ifndef CP_NO_BATTERY
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int (*Battery_GetVoltage)(void);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+int plat_battery_cv(void)
+{
+#ifdef CP_NO_BATTERY
+    return -1;
+#else
+    int (*read_voltage)(void) = Battery_GetVoltage;
+    uintptr_t addr = (uintptr_t)read_voltage;
+    int cv;
+
+    /* before relocation the pointer is still the loader's placeholder
+     * (0xDEADxxxx): calling it would jump into nothing */
+    if (addr < (uintptr_t)0x80000000u)
+        return -1;
+    cv = read_voltage();
+    if (cv <= 0 || cv > 900)          /* 9.00 V: nonsense for 4 AAA cells */
+        return -1;
+    return cv;
+#endif
+}
+
 static int map_key(uint16_t code)
 {
     switch (code) {

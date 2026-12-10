@@ -88,11 +88,15 @@ typedef struct {
     int full_dirty;
     int rect_valid;
     int rx0, ry0, rx1, ry1;
+    int box_dirty;          /* the status box alone needs a repaint */
 
     int quit;
     int toast_on;
     int toast_ticks;
     char toast[40];
+
+    int bat_cv;             /* battery voltage in cV, -1 unknown; refreshed
+                             * every time the menu opens */
 } cp_app;
 
 int  app_init(cp_app *a);
@@ -108,9 +112,11 @@ void app_repeat(cp_app *a, int key);
 void app_mark_full(cp_app *a);
 void app_mark_rect(cp_app *a, int x0, int y0, int x1, int y1);
 void app_mark_canvas(cp_app *a, int cx0, int cy0, int cx1, int cy1);
+void app_mark_box(cp_app *a);      /* the status box (undo/redo counters) */
 void app_invalidate_all(cp_app *a);
 void app_toast(cp_app *a, const char *msg);
 
+void app_menu_open(cp_app *a);     /* opens the menu and samples the battery */
 void app_color_open(cp_app *a);
 void app_color_apply(cp_app *a);
 void app_brush_open(cp_app *a);

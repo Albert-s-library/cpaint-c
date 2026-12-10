@@ -77,6 +77,26 @@ void app_invalidate_all(cp_app *a)
     app_mark_full(a);
 }
 
+/* the status box prints the undo/redo counters, so it has to be repainted
+ * whenever they move (a stroke commit changes them without touching it).
+ * It keeps its own damage flag: folding it into the stroke rectangle would
+ * turn a few hundred pixels of push into a full band across the screen. */
+void app_mark_box(cp_app *a)
+{
+    if (a->full_dirty)
+        return;                   /* a full redraw covers it anyway */
+    a->box_dirty = 1;
+    a->dirty = 1;
+}
+
+/* the menu is where the battery is shown, so the reading is taken here */
+void app_menu_open(cp_app *a)
+{
+    a->screen = SCREEN_MENU;
+    a->bat_cv = plat_battery_cv();
+    app_mark_full(a);
+}
+
 void app_toast(cp_app *a, const char *msg)
 {
     cp_fmt(a->toast, sizeof(a->toast), "%s", msg);
@@ -230,6 +250,7 @@ int app_init(cp_app *a)
     a->br_drag = -1;
     a->box_side = 0;
     a->rep_key = -1;
+    a->bat_cv = -1;                /* sampled the first time the menu opens */
 
     app_load_config(a);            /* colours only, nothing else          */
     a->maps_dirty = 1;
@@ -846,12 +867,15 @@ void app_pump(cp_app *a, int budget)
         stroke_sample(a, p.x, p.y);
     }
     if (a->traj_n == 0 && a->stroke_ended) {
+        int before = a->undo.n;
         if (a->have_mid)
             stroke_seg(a, a->mid_x, a->mid_y, a->lb_x, a->lb_y);
         undo_commit(&a->undo, &a->cv);
         a->stroke_ended = 0;
         a->drawing = 0;
         a->have_mid = 0;
+        if (a->undo.n != before)      /* the counters in the box moved */
+            app_mark_box(a);
     }
 }
 
@@ -1064,30 +1088,153 @@ static void layer_clear(cp_app *a)
     app_invalidate_all(a);
 }
 
+/* the visibility of both layers packed into one int (see cp_undo_step.vis) */
+static int vis_mask(const cp_app *a)
+{
+    int i, m = 0;
+
+    for (i = 0; i < CP_LAYERS; i++)
+        if (a->vis[i])
+            m |= 1 << i;
+    return m;
+}
+
+/* MERGE: press the top layer onto the bottom one, exactly what the screen
+ * shows, and record it as ONE undoable step.
+ *
+ * Two details matter for a sane history:
+ *  - the step is all or nothing (see undo_push_layers): a half recorded merge
+ *    would bring the layers back in the wrong order;
+ *  - an empty top layer merges nothing, so it must not burn an undo step.
+ *    That was the "undo looks like it skipped the merge" bug: the merge was
+ *    in the history but undoing it changed nothing, so the picture seemed to
+ *    reorder itself one step late. */
 static void layer_merge(cp_app *a)
 {
-    size_t i, n = (size_t)CP_W * CP_H;
+    cp_layer *bot = &a->cv.l[0];
+    const cp_layer *top = &a->cv.l[CP_LAYERS - 1];
+    int x0, y0, x1, y1, x, y, n = CP_LAYERS - 1;
+    int w;
+    /* one row at a time, in static storage: the device stack is small */
+    static uint16_t cbuf[CP_W];
+    static uint8_t abuf[CP_W];
 
     if (CP_LAYERS < 2)
         return;
-    undo_push_both(&a->undo, &a->cv);
-    for (i = 0; i < n; i++) {
-        uint16_t cc;
-        uint8_t aa;
-        canvas_over(a->cv.l[1].col[i], a->cv.l[1].a[i],
-                    a->cv.l[0].col[i], a->cv.l[0].a[i], &cc, &aa);
-        a->cv.l[0].col[i] = cc;
-        a->cv.l[0].a[i] = aa;
+    if (!undo_layer_bbox(&a->cv, n, &x0, &y0, &x1, &y1))
+        return;                                  /* nothing to merge */
+    if (undo_push_layers(&a->undo, &a->cv, x0, y0, x1, y1, vis_mask(a)) != 0)
+        return;                                  /* out of memory: leave it alone */
+
+    w = x1 - x0;
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * CP_W + x0;
+        const uint16_t *tc = top->col + row;
+        const uint8_t *ta = top->a + row;
+        const uint16_t *bc = bot->col + row;
+        const uint8_t *ba = bot->a + row;
+        for (x = 0; x < w; x++) {
+            uint16_t cc;
+            uint8_t aa;
+            if (ta[x] == 0) {                /* transparent: keep the bottom */
+                cbuf[x] = bc[x];
+                abuf[x] = ba[x];
+                continue;
+            }
+            canvas_over(tc[x], ta[x], bc[x], ba[x], &cc, &aa);
+            cbuf[x] = cc;
+            abuf[x] = aa;
+        }
+        canvas_write_rect(&a->cv, 0, x0, y, w, 1, cbuf, abuf);
     }
-    canvas_blank(&a->cv, 1);
+    canvas_clear_rect(&a->cv, n, x0, y0, x1, y1);  /* the top layer is now empty */
     a->cv.active = 0;
-    a->vis[1] = 1;
+    a->vis[n] = 1;                                 /* ready to be drawn on again */
     app_invalidate_all(a);
 }
 
-static void layer_switch(cp_app *a)
+/* SWITCH (the menu button): exchange what the two layers hold.
+ *
+ * The bottom layer is the opaque sheet, the top one is the overlay, so a raw
+ * buffer exchange would drop the sheet on top of the drawing and the screen
+ * would go white.  Exchange the *content* instead: the sheet stays at the
+ * bottom, the old top drawing is flattened onto it, and the old bottom
+ * drawing moves up into the overlay.  The picture only changes where the two
+ * drawings overlap (the one that was underneath is now on top), which is
+ * exactly what swapping two layers looks like. */
+static void layer_swap(cp_app *a)
 {
-    a->cv.active = 1 - a->cv.active;
+    cp_layer *bot = &a->cv.l[0];
+    cp_layer *top = &a->cv.l[1];
+    int x0, y0, x1, y1, ax0, ay0, ax1, ay1, x, y, w;
+    static uint16_t bc[CP_W], tc[CP_W];
+    static uint8_t ba[CP_W], ta[CP_W];
+
+    if (CP_LAYERS < 2)
+        return;
+    /* only what either layer actually holds has to be exchanged */
+    if (!undo_layer_bbox(&a->cv, 1, &x0, &y0, &x1, &y1)) {
+        x0 = CP_W; y0 = CP_H; x1 = 0; y1 = 0;
+    }
+    if (undo_layer_ink_bbox(&a->cv, 0, &ax0, &ay0, &ax1, &ay1)) {
+        if (x1 <= x0) {
+            x0 = ax0; y0 = ay0; x1 = ax1; y1 = ay1;
+        } else {
+            if (ax0 < x0) x0 = ax0;
+            if (ay0 < y0) y0 = ay0;
+            if (ax1 > x1) x1 = ax1;
+            if (ay1 > y1) y1 = ay1;
+        }
+    }
+    if (x0 >= x1 || y0 >= y1)
+        return;                                  /* nothing on either layer */
+    if (undo_push_layers(&a->undo, &a->cv, x0, y0, x1, y1, vis_mask(a)) != 0)
+        return;
+
+    w = x1 - x0;
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * CP_W + x0;
+        for (x = 0; x < w; x++) {
+            size_t i = row + x;
+            uint16_t pc = bot->col[i];       /* what the sheet held */
+            uint8_t pa = bot->a[i];
+            uint16_t tc2 = top->col[i];      /* what the overlay held */
+            uint8_t ta2 = top->a[i];
+
+            /* new sheet: the old overlay flattened onto the paper */
+            if (ta2 == 0) {
+                bc[x] = BG_COLOR;
+                ba[x] = ALPHA_OPAQUE;
+            } else {
+                uint16_t oc;
+                uint8_t oa;
+                canvas_over(tc2, ta2, BG_COLOR, ALPHA_OPAQUE, &oc, &oa);
+                bc[x] = oc;
+                ba[x] = oa;
+            }
+            /* new overlay: the old sheet's drawing, paper filtered out */
+            if (pa == ALPHA_OPAQUE && pc == BG_COLOR) {
+                tc[x] = 0;
+                ta[x] = 0;
+            } else {
+                tc[x] = pc;
+                ta[x] = pa;
+            }
+        }
+        canvas_write_rect(&a->cv, 0, x0, y, w, 1, bc, ba);
+        canvas_write_rect(&a->cv, 1, x0, y, w, 1, tc, ta);
+    }
+    app_invalidate_all(a);
+}
+
+/* the layer the next stroke lands on */
+static void layer_select(cp_app *a, int layer)
+{
+    if (layer < 0 || layer >= CP_LAYERS)
+        return;
+    if (a->cv.active == layer)
+        return;
+    a->cv.active = layer;
     app_mark_full(a);
 }
 
@@ -1112,8 +1259,7 @@ static void menu_action(cp_app *a, int act)
         break;
     case MI_L1:
     case MI_L2:
-        a->cv.active = (act == MI_L2) ? 1 : 0;
-        app_mark_full(a);
+        layer_select(a, (act == MI_L2) ? 1 : 0);
         break;
     case MI_EYE1:
     case MI_EYE2: {
@@ -1124,7 +1270,7 @@ static void menu_action(cp_app *a, int act)
     }
     case MI_CLEAR:  layer_clear(a); break;
     case MI_MERGE:  layer_merge(a); break;
-    case MI_SWITCH: layer_switch(a); break;
+    case MI_SWITCH: layer_swap(a); break;   /* exchange the two layers' content */
     case MI_EXIT:
         a->quit = 1;
         break;
@@ -1189,19 +1335,17 @@ static void main_key(cp_app *a, int key)
     case K_DOWN:  a->pan_y += 8; clamp_pan(a); a->maps_dirty = 1; break;
 
     case K_Z:
-        if (undo_pop(&a->undo, &a->cv)) {
+        if (undo_pop(&a->undo, &a->cv, a->vis)) {
             app_invalidate_all(a);
-        } else {
         }
         break;
     case K_CARET:
     case K_REDO:
-        if (redo_pop(&a->undo, &a->cv)) {
+        if (redo_pop(&a->undo, &a->cv, a->vis)) {
             app_invalidate_all(a);
-        } else {
         }
         break;
-    case K_EQUALS: layer_switch(a); return;
+    case K_EQUALS: layer_select(a, 1 - a->cv.active); return;
     case K_X:      layer_hide(a); return;
 
     case K_7: app_file_open(a, FILE_SAVE); return;
@@ -1210,8 +1354,8 @@ static void main_key(cp_app *a, int key)
 
     case K_0:
     case K_CLEAR:                  /* the power switch lives in the menu */
-        a->screen = SCREEN_MENU;
-        break;
+        app_menu_open(a);
+        return;
     default:
         return;
     }
@@ -1253,8 +1397,7 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
 
     if (phase == KEYDIR_DOWN) {
         if (ui_box_hit(a, sx, sy)) {
-            a->screen = SCREEN_MENU;
-            app_mark_full(a);
+            app_menu_open(a);
             return;
         }
         if (a->sel_state != SEL_NONE) {
@@ -1516,8 +1659,9 @@ static void rect_union(int *x0, int *y0, int *x1, int *y1,
 static void expand_rect(cp_app *a, int *x0, int *y0, int *x1, int *y1)
 {
     {
-        int bx = a->box_side ? (SCREEN_W - UI_BOX_W - 2) : 2;
-        rect_union(x0, y0, x1, y1, bx - 1, 1, bx + UI_BOX_W + 1, UI_BOX_H + 2);
+        int bx0, by0, bx1, by1;
+        ui_box_rect(a, &bx0, &by0, &bx1, &by1);
+        rect_union(x0, y0, x1, y1, bx0, by0, bx1, by1);
     }
     if (*y1 > VIEW_H) {          /* the toolbar is redrawn as one strip */
         *x0 = 0;
@@ -1541,14 +1685,27 @@ void app_render(cp_app *a)
     if (a->maps_dirty)
         update_maps(a);
 
-    if (a->full_dirty || !a->rect_valid) {
+    /* nothing precise was marked: redraw everything (the safe fallback) */
+    if (a->full_dirty || (!a->rect_valid && !a->box_dirty)) {
         ui_render(a);
         plat_present();
+        a->box_dirty = 0;
     } else {
-        int x0 = a->rx0, y0 = a->ry0, x1 = a->rx1, y1 = a->ry1;
-        expand_rect(a, &x0, &y0, &x1, &y1);
-        ui_render_rect(a, x0, y0, x1, y1);
-        plat_present_rect(x0, y0, x1, y1);
+        /* the counters live in their own small rectangle: push it first, so
+         * the last push of the frame is still the one the stroke asked for */
+        if (a->box_dirty) {
+            int bx0, by0, bx1, by1;
+            ui_box_rect(a, &bx0, &by0, &bx1, &by1);
+            ui_render_rect(a, bx0, by0, bx1, by1);
+            plat_present_rect(bx0, by0, bx1, by1);
+            a->box_dirty = 0;
+        }
+        if (a->rect_valid) {
+            int x0 = a->rx0, y0 = a->ry0, x1 = a->rx1, y1 = a->ry1;
+            expand_rect(a, &x0, &y0, &x1, &y1);
+            ui_render_rect(a, x0, y0, x1, y1);
+            plat_present_rect(x0, y0, x1, y1);
+        }
     }
     a->dirty = 0;
     a->full_dirty = 0;

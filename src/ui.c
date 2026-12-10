@@ -14,6 +14,7 @@
 #define UI_DIM   0x8410u
 #define UI_ACC   0xF800u
 #define UI_ON    0x07E0u
+#define UI_WARN  0xFFE0u
 #define UI_GRID  0x7BEFu
 #define UI_BTN   0x2104u
 
@@ -294,10 +295,29 @@ static int box_x(const cp_app *a)
     return a->box_side ? (SCREEN_W - UI_BOX_W - 2) : 2;
 }
 
+/* the box rectangle in screen space, 1 px of frame slack included */
+void ui_box_rect(const cp_app *a, int *x0, int *y0, int *x1, int *y1)
+{
+    int bx = box_x(a);
+
+    if (x0) *x0 = bx - 1;
+    if (y0) *y0 = 1;
+    if (x1) *x1 = bx + UI_BOX_W + 1;
+    if (y1) *y1 = UI_BOX_H + 2;
+}
+
 int ui_box_hit(const cp_app *a, int x, int y)
 {
     int bx = box_x(a);
     return (x >= bx && x < bx + UI_BOX_W && y >= 2 && y < 2 + UI_BOX_H);
+}
+
+/* Everything the menu pages draw has to stay above this row.  The test suite
+ * checks that the frame buffer is untouched below it - the version line used
+ * to hang off the bottom edge of the screen. */
+int ui_menu_bottom(void)
+{
+    return MN_EXIT_Y + MN_EXIT_H;
 }
 
 /* ---------------------------------------------------------- full screen menu */
@@ -462,18 +482,29 @@ static void draw_bar(cp_app *a, uint16_t *fb)
     ui_fill(fb, 0, ROW1_Y, SCREEN_W, 1, UI_FG);
 }
 
-/* the indicator box the user taps to open the menu */
+/* The indicator box the user taps to open the menu.  It doubles as the status
+ * display: which layer is active, the zoom, the brush size, the pen opacity
+ * and - the part that has to be readable while drawing - how many undo and
+ * redo steps are waiting.  The two small lines use the 5x7 UI font: the 3x5
+ * pixel font squeezed to scale 1 is unreadable on a real calculator. */
 static void draw_menu_box(cp_app *a, uint16_t *fb)
 {
     int x = box_x(a);
-    char l2[20];
+    int vis = a->vis[a->cv.active];
+    char lay[8], mid[32], cnt[32];
 
-    cp_fmt(l2, sizeof(l2), "L%d %dX%s", a->cv.active + 1, a->zoom,
-           a->vis[a->cv.active] ? "" : " HID");
+    cp_fmt(lay, sizeof(lay), "L%d", a->cv.active + 1);
+    cp_fmt(mid, sizeof(mid), "ZOOM %dX SIZE %d A%d", a->zoom, a->size, a->opacity);
+    cp_fmt(cnt, sizeof(cnt), "UNDO %d REDO %d%s", a->undo.n, a->undo.nr,
+           vis ? "" : " HID");
+
     ui_fill(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
     ui_frame(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_FG);
-    ui_text(fb, x + 6, 6, "MENU", UI_FG, 2);
-    ui_text(fb, x + 6, 19, l2, UI_DIM, 1);
+    ui_text(fb, x + 6, 5, "MENU", UI_FG, 2);
+    /* the layer badge sits on the right, green while the layer is visible */
+    ui_text(fb, x + UI_BOX_W - 22, 5, lay, vis ? UI_ON : UI_ACC, 2);
+    ui_text5(fb, x + 6, 17, mid, UI_DIM, 1);
+    ui_text5(fb, x + 6, 27, cnt, a->undo.nr > 0 ? UI_ACC : UI_DIM, 1);
 }
 
 /* ------------------------------------------------------- full screen menu */
@@ -515,27 +546,62 @@ static void draw_layer_thumb(cp_app *a, uint16_t *fb, int layer,
     }
 }
 
+/* battery gauge for the menu header: icon + percentage + voltage.  The value
+ * is read once when the menu opens (a->bat_cv), never inside the draw loop. */
+static void draw_battery(cp_app *a, uint16_t *fb, int xr, int y)
+{
+    static const char *NONE = "BATTERY N/A";
+    char pct_s[8], volt[12];
+    int pct, w_pct, w_volt, icon_x;
+    uint16_t col;
+
+    if (a->bat_cv <= 0) {                       /* no reading: say so */
+        ui_text5(fb, xr - ui_text5_w(NONE, 2), y + 1, NONE, UI_DIM, 2);
+        return;
+    }
+    pct = (a->bat_cv - BAT_EMPTY_CV) * 100 / (BAT_FULL_CV - BAT_EMPTY_CV);
+    if (pct < 0)
+        pct = 0;
+    if (pct > 100)
+        pct = 100;
+    col = pct <= 15 ? UI_ACC : (pct <= 40 ? UI_WARN : UI_ON);
+
+    cp_fmt(pct_s, sizeof(pct_s), "%d%%", pct);
+    cp_fmt(volt, sizeof(volt), "%d.%d%dV", a->bat_cv / 100,
+           (a->bat_cv / 10) % 10, a->bat_cv % 10);
+    w_pct = ui_text5_w(pct_s, 2);
+    w_volt = ui_text5_w(volt, 1);
+    icon_x = xr - w_volt - 6 - w_pct - 6 - 22;
+
+    ui_frame(fb, icon_x, y, 22, 12, UI_FG);         /* the cell     */
+    ui_fill(fb, icon_x + 22, y + 4, 2, 4, UI_FG);   /* its terminal */
+    ui_fill(fb, icon_x + 2, y + 2, 18 * pct / 100, 8, col);
+    ui_text5(fb, icon_x + 28, y - 1, pct_s, UI_FG, 2);
+    ui_text5(fb, xr - w_volt, y + 3, volt, UI_DIM, 1);
+}
+
 static void ui_render_menu(cp_app *a)
 {
     static const char *HELP[] = {
         "1-6   PENCIL ERASER FILL PICK SELECT PAN",
-        "+/-   BRUSH SIZE",
-        "EXE   ZOOM      ARROWS  PAN",
-        "=     SWITCH THE ACTIVE LAYER",
+        "+/-   BRUSH SIZE    EXE  ZOOM",
+        "ARROWS PAN      Z / ^  UNDO / REDO",
+        "=     CHOOSE THE LAYER TO DRAW ON",
         "X     SHOW OR HIDE THE ACTIVE LAYER",
-        "Z / ^ UNDO / REDO",
         "7 8 9 SAVE / LOAD / EXPORT BMP",
         "0 OR CLEAR  OPEN THIS MENU",
-        "SWAP  MOVES THE MENU BOX CORNER"
+        "SWAP MOVES THE BOX, MERGE IS UNDOABLE",
+        "SWITCH EXCHANGES WHAT L1 AND L2 HOLD"
     };
     uint16_t *fb = plat_fb();
     int i;
     char buf[24];
 
     ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
-    ui_text5(fb, 118, 12, "MENU", UI_ACC, 2);
+    ui_text5(fb, 84, 12, "MENU", UI_ACC, 2);
     panel_button(fb, 8, 4, MN_SWAP_W, 26, "SWAP", UI_BTN, UI_FG);
     panel_button(fb, SCREEN_W - MN_CLOSE_W - 8, 4, MN_CLOSE_W, 26, "X", UI_ACC, UI_FG);
+    draw_battery(a, fb, SCREEN_W - MN_CLOSE_W - 16, 11);
 
     for (i = 0; i < CP_LAYERS; i++) {
         int ry = (i == 0) ? MN_ROW1_Y : MN_ROW2_Y;
@@ -559,10 +625,12 @@ static void ui_render_menu(cp_app *a)
     for (i = 0; i < (int)(sizeof(HELP) / sizeof(HELP[0])); i++)
         ui_text5(fb, 10, MN_HELP_Y + i * 14, HELP[i], UI_DIM, 1);
 
-    panel_button(fb, 8, MN_EXIT_Y, SCREEN_W - 16, MN_EXIT_H, "EXIT", 0xA000, UI_FG);
-    ui_text5(fb, 10, MN_EXIT_Y + 42, "CP PAINT-C 1.3", UI_DIM, 1);
-    ui_text5(fb, 10, MN_EXIT_Y + 54, "TAP THE BOX IN THE CANVAS CORNER ANY TIME",
+    /* the small print lives above EXIT: below it there is no room left (the
+     * last line used to run off the bottom edge of the screen) */
+    ui_text5(fb, 10, MN_EXIT_Y - 32, "CP PAINT-C 1.4", UI_DIM, 1);
+    ui_text5(fb, 10, MN_EXIT_Y - 18, "TAP THE BOX IN THE CANVAS CORNER ANY TIME",
              UI_DIM, 1);
+    panel_button(fb, 8, MN_EXIT_Y, SCREEN_W - 16, MN_EXIT_H, "EXIT", 0xA000, UI_FG);
 }
 
 /* ---- selection action bar ---- */

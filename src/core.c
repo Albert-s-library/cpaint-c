@@ -435,6 +435,8 @@ void undo_commit(cp_undo *u, const cp_canvas *c)
 
     (void)c;
     st.n = 0;
+    st.active = -1;
+    st.vis = -1;
     if (!u->pre_valid) {
         return;
     }
@@ -462,6 +464,8 @@ void undo_push_rect(cp_undo *u, const cp_canvas *c, int layer,
     cp_undo_step st;
 
     st.n = 0;
+    st.active = -1;
+    st.vis = -1;
     if (layer < 0 || layer >= CP_LAYERS)
         return;
     if (snap_take(&st.s[0], &c->l[layer], layer, x0, y0, x1, y1) != 0)
@@ -470,22 +474,108 @@ void undo_push_rect(cp_undo *u, const cp_canvas *c, int layer,
     push_step(u, &st);
 }
 
-void undo_push_both(cp_undo *u, const cp_canvas *c)
+/* bbox of the pixels of one layer that carry something.  mode 0: any non zero
+ * alpha; mode 1: anything that is not the plain sheet (BG_COLOR, opaque). */
+static int layer_bbox(const cp_canvas *c, int layer, int ink,
+                      int *x0, int *y0, int *x1, int *y1)
+{
+    const cp_layer *L;
+    int x, y, bx0 = CP_W, by0 = CP_H, bx1 = 0, by1 = 0;
+
+    if (layer < 0 || layer >= CP_LAYERS)
+        return 0;
+    L = &c->l[layer];
+    for (y = 0; y < CP_H; y++) {
+        const uint16_t *crow = L->col + (size_t)y * CP_W;
+        const uint8_t *arow = L->a + (size_t)y * CP_W;
+        int first = -1, last = -1;
+        for (x = 0; x < CP_W; x++) {
+            int hit = ink ? !(arow[x] == ALPHA_OPAQUE && crow[x] == BG_COLOR)
+                          : (arow[x] != 0);
+            if (!hit)
+                continue;
+            if (first < 0)
+                first = x;
+            last = x;
+        }
+        if (first < 0)
+            continue;
+        if (first < bx0) bx0 = first;
+        if (last + 1 > bx1) bx1 = last + 1;
+        if (y < by0) by0 = y;
+        by1 = y + 1;
+    }
+    if (bx0 >= bx1 || by0 >= by1)
+        return 0;
+    *x0 = bx0;
+    *y0 = by0;
+    *x1 = bx1;
+    *y1 = by1;
+    return 1;
+}
+
+int undo_layer_bbox(const cp_canvas *c, int layer,
+                    int *x0, int *y0, int *x1, int *y1)
+{
+    return layer_bbox(c, layer, 0, x0, y0, x1, y1);
+}
+
+int undo_layer_ink_bbox(const cp_canvas *c, int layer,
+                        int *x0, int *y0, int *x1, int *y1)
+{
+    return layer_bbox(c, layer, 1, x0, y0, x1, y1);
+}
+
+int undo_push_layers(cp_undo *u, const cp_canvas *c,
+                     int x0, int y0, int x1, int y1, int vis_mask)
 {
     cp_undo_step st;
     int i;
 
     st.n = 0;
+    st.active = c->active;
+    st.vis = vis_mask;
     for (i = 0; i < CP_LAYERS; i++) {
-        if (snap_take(&st.s[st.n], &c->l[i], i, 0, 0, CP_W, CP_H) != 0)
-            break;
+        if (snap_take(&st.s[st.n], &c->l[i], i, x0, y0, x1, y1) != 0) {
+            step_free(&st);         /* all or nothing: no half a merge */
+            return -1;
+        }
         st.n++;
     }
-    if (st.n > 0)
-        push_step(u, &st);
+    push_step(u, &st);
+    return 0;
 }
 
-int undo_pop(cp_undo *u, cp_canvas *c)
+/* the layer state a step carries: what it should be set to on the way in */
+static int vis_mask_of(const int *vis)
+{
+    int i, m = 0;
+
+    for (i = 0; i < CP_LAYERS; i++)
+        if (vis[i])
+            m |= 1 << i;
+    return m;
+}
+
+static void step_state_in(const cp_undo_step *st, const cp_canvas *c,
+                          const int *vis, cp_undo_step *dst)
+{
+    dst->active = st->active < 0 ? -1 : c->active;
+    dst->vis = (st->vis < 0 || !vis) ? -1 : vis_mask_of(vis);
+}
+
+static void step_state_apply(const cp_undo_step *st, cp_canvas *c, int *vis)
+{
+    if (st->active >= 0 && st->active < CP_LAYERS)
+        c->active = st->active;
+    if (st->vis >= 0 && vis) {
+        int i;
+        for (i = 0; i < CP_LAYERS; i++)
+            vis[i] = (st->vis >> i) & 1;
+    }
+}
+
+int undo_pop(cp_undo *u, cp_canvas *c, int *vis)
 {
     cp_undo_step st;
     cp_undo_step redo;
@@ -498,6 +588,7 @@ int undo_pop(cp_undo *u, cp_canvas *c)
     u->n--;
 
     redo.n = 0;
+    step_state_in(&st, c, vis, &redo);
     for (i = 0; i < st.n; i++) {
         if (snap_take(&redo.s[redo.n], &c->l[st.s[i].layer], st.s[i].layer,
                       st.s[i].x0, st.s[i].y0, st.s[i].x1, st.s[i].y1) == 0)
@@ -515,11 +606,12 @@ int undo_pop(cp_undo *u, cp_canvas *c)
 
     for (i = 0; i < st.n; i++)
         snap_put(&st.s[i], &c->l[st.s[i].layer]);
+    step_state_apply(&st, c, vis);
     step_free(&st);
     return 1;
 }
 
-int redo_pop(cp_undo *u, cp_canvas *c)
+int redo_pop(cp_undo *u, cp_canvas *c, int *vis)
 {
     cp_undo_step st;
     cp_undo_step undo;
@@ -532,6 +624,7 @@ int redo_pop(cp_undo *u, cp_canvas *c)
     u->nr--;
 
     undo.n = 0;
+    step_state_in(&st, c, vis, &undo);
     for (i = 0; i < st.n; i++) {
         if (snap_take(&undo.s[undo.n], &c->l[st.s[i].layer], st.s[i].layer,
                       st.s[i].x0, st.s[i].y0, st.s[i].x1, st.s[i].y1) == 0)
@@ -550,6 +643,7 @@ int redo_pop(cp_undo *u, cp_canvas *c)
 
     for (i = 0; i < st.n; i++)
         snap_put(&st.s[i], &c->l[st.s[i].layer]);
+    step_state_apply(&st, c, vis);
     step_free(&st);
     return 1;
 }

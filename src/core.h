@@ -62,9 +62,15 @@ typedef struct {
     uint8_t  *a;
 } cp_snap;
 
+/* One undoable edit.  A step is either a rectangle of one layer (a stroke) or
+ * a whole "layer operation" (merge / swap / clear): the layer snapshots plus
+ * the state those layers were in, so undo really puts the document back the
+ * way it was.  active < 0 / vis < 0 mean "this step does not touch it". */
 typedef struct {
     cp_snap s[CP_LAYERS];
     int n;
+    int active;             /* layer that was active, or -1             */
+    int vis;                /* visibility bitmask (bit i = layer i), -1 */
 } cp_undo_step;
 
 typedef struct {
@@ -91,10 +97,26 @@ void undo_abort(cp_undo *u);
 
 void undo_push_rect(cp_undo *u, const cp_canvas *c, int layer,
                     int x0, int y0, int x1, int y1);
-void undo_push_both(cp_undo *u, const cp_canvas *c);    /* flatten / merge  */
 
-int  undo_pop(cp_undo *u, cp_canvas *c);
-int  redo_pop(cp_undo *u, cp_canvas *c);
+/* Record every layer inside a rectangle as ONE step, together with the layer
+ * state (active layer + visibility mask).  All or nothing: on failure the
+ * stack is untouched and -1 comes back, so the caller must not change the
+ * canvas either - a half recorded merge is exactly the kind of step that made
+ * undo restore the layers in the wrong order. */
+int  undo_push_layers(cp_undo *u, const cp_canvas *c,
+                      int x0, int y0, int x1, int y1, int vis_mask);
+
+/* bbox of everything that has a non zero alpha on `layer`;
+ * returns 0 when the layer is completely empty */
+int  undo_layer_bbox(const cp_canvas *c, int layer,
+                     int *x0, int *y0, int *x1, int *y1);
+/* bbox of everything on `layer` that is not the plain sheet
+ * (BG_COLOR at full alpha); 0 when the layer is untouched paper */
+int  undo_layer_ink_bbox(const cp_canvas *c, int layer,
+                         int *x0, int *y0, int *x1, int *y1);
+
+int  undo_pop(cp_undo *u, cp_canvas *c, int *vis);
+int  redo_pop(cp_undo *u, cp_canvas *c, int *vis);
 void undo_reset(cp_undo *u);            /* forget every step (new document) */
 
 /* ------------------------------------------------------------- palette */

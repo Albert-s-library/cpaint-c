@@ -33,7 +33,7 @@ enum { SB_NONE = 0, SB_MOVE, SB_COPY, SB_CUT, SB_DEL, SB_PASTE, SB_DONE };
 #define CS_BAR_X 24
 #define CS_BAR_W 288
 #define UI_BOX_W 150
-#define UI_BOX_H 32
+#define UI_BOX_H 36
 
 void ui_render(cp_app *a);
 void ui_render_rect(cp_app *a, int x0, int y0, int x1, int y1);
@@ -51,6 +51,8 @@ int  ui_file_hit(const cp_app *a, int x, int y, int *ch);
 int  ui_menu_hit(const cp_app *a, int x, int y);   /* MI_* */
 int  ui_sel_hit(int x, int y);                     /* SB_* */
 int  ui_box_hit(const cp_app *a, int x, int y);    /* the MENU box on the canvas */
+void ui_box_rect(const cp_app *a, int *x0, int *y0, int *x1, int *y1);
+int  ui_menu_bottom(void);          /* first row below the menu's last widget */
 
 /* canvas <-> screen */
 void ui_screen_to_canvas(const cp_app *a, int sx, int sy, int *cx, int *cy);

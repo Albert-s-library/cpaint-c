@@ -19,6 +19,11 @@
 #define BG_COLOR 0xFFFFu    /* paper white, RGB565 */
 #define ALPHA_OPAQUE 255
 
+/* battery gauge, in centivolts (the fx-CP400 runs on 4x AAA: 6.00 V fresh,
+ * 4.40 V is where the last bar goes) */
+#define BAT_FULL_CV  600
+#define BAT_EMPTY_CV 440
+
 /* tools (also the 1..6 key order) */
 enum {
     TOOL_PENCIL = 0,

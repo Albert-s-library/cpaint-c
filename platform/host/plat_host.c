@@ -20,6 +20,13 @@
 static uint16_t g_fb[SCREEN_W * SCREEN_H];
 static char g_dir[260] = "host_out";
 static int g_px0, g_py0, g_px1, g_py1;   /* rect of the last present */
+static int g_bat_cv = 555;               /* pretend reading, see plat_battery_cv */
+
+/* log of the recent presents: lets a test prove that the counters are pushed
+ * as their own little rectangle and that a stroke never pushes the screen */
+#define PRESENT_LOG 24
+static int g_present[PRESENT_LOG][4];
+static int g_present_n;
 
 struct plat_file {
     FILE *fp;
@@ -36,12 +43,24 @@ uint16_t *plat_fb(void)
     return g_fb;
 }
 
+static void log_present(int x0, int y0, int x1, int y1)
+{
+    if (g_present_n < PRESENT_LOG) {
+        g_present[g_present_n][0] = x0;
+        g_present[g_present_n][1] = y0;
+        g_present[g_present_n][2] = x1;
+        g_present[g_present_n][3] = y1;
+        g_present_n++;
+    }
+}
+
 void plat_present(void)
 {
     g_px0 = 0;
     g_py0 = 0;
     g_px1 = SCREEN_W;
     g_py1 = SCREEN_H;
+    log_present(0, 0, SCREEN_W, SCREEN_H);
 }
 
 void plat_present_rect(int x0, int y0, int x1, int y1)
@@ -50,6 +69,7 @@ void plat_present_rect(int x0, int y0, int x1, int y1)
     g_py0 = y0;
     g_px1 = x1;
     g_py1 = y1;
+    log_present(x0, y0, x1, y1);
 }
 
 /* what the last present covered: lets the tests prove that a stroke only
@@ -62,6 +82,31 @@ void host_last_present(int *x0, int *y0, int *x1, int *y1)
     if (y1) *y1 = g_py1;
 }
 
+void host_reset_presents(void)
+{
+    g_present_n = 0;
+}
+
+int host_present_count(void)
+{
+    return g_present_n;
+}
+
+void host_present_at(int i, int *x0, int *y0, int *x1, int *y1)
+{
+    if (i < 0 || i >= g_present_n) {
+        if (x0) *x0 = -1;
+        if (y0) *y0 = -1;
+        if (x1) *x1 = -1;
+        if (y1) *y1 = -1;
+        return;
+    }
+    if (x0) *x0 = g_present[i][0];
+    if (y0) *y0 = g_present[i][1];
+    if (x1) *x1 = g_present[i][2];
+    if (y1) *y1 = g_present[i][3];
+}
+
 void plat_sleep(int ms)
 {
     (void)ms;
@@ -70,6 +115,17 @@ void plat_sleep(int ms)
 int plat_any_key_down(void)
 {
     return 0;
+}
+
+/* the desktop has no ADC: a fixed reading keeps the menu layout testable */
+int plat_battery_cv(void)
+{
+    return g_bat_cv;
+}
+
+void host_set_battery_cv(int cv)
+{
+    g_bat_cv = cv;
 }
 
 int plat_poll(cp_event *ev)
