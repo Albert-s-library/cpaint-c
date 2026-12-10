@@ -94,6 +94,21 @@ static uint16_t px(cp_app *a, int x, int y)
     return canvas_composite(&a->cv, a->vis, x, y);
 }
 
+/* cheap FNV hash of a screen rectangle: "did this part of the picture change" */
+static uint32_t hash_rect(int x0, int y0, int x1, int y1)
+{
+    const uint16_t *fb = plat_fb();
+    uint32_t h = 2166136261u;
+    int x, y;
+
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            h ^= fb[(size_t)y * SCREEN_W + x];
+            h *= 16777619u;
+        }
+    return h;
+}
+
 static int va(cp_app *a, int layer, int x, int y)
 {
     return canvas_alpha_at(&a->cv, layer, x, y);
@@ -809,6 +824,254 @@ int main(void)
         CHECK(px0 == 0 && py0 == 0 && px1 == SCREEN_W && py1 == SCREEN_H,
               "present: full redraw pushes the whole screen");
         app_tool_select(&app, TOOL_PENCIL);
+    }
+
+    /* 19 - the menu SWITCH exchanges what the two layers hold */
+    {
+        int bx0, by0, bx1, by1;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.screen = SCREEN_MAIN;
+        app.tool = TOOL_PENCIL;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.size = 4;
+        app.opacity = 100;
+        app.flow = 100;
+        app.pal.slot[0].col = 0x0000; app.pal.slot[0].a = 255;   /* black */
+        app.pal.slot[2].col = 0xF800; app.pal.slot[2].a = 255;   /* red   */
+        app.pal.cur = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
+
+        stroke(&app, 80, 200, 80, 200);      /* canvas (40,100) */
+        key(&app, K_EQUALS);
+        app.pal.cur = 2;
+        stroke(&app, 140, 300, 140, 300);    /* canvas (70,150) */
+        app.pal.cur = 0;
+        CHECK(app.undo.n == 2, "switch: two strokes before the exchange");
+
+        /* before: L1 black @A, L2 red @B, and the picture shows both */
+        CHECK(va(&app, 0, 40, 100) == 255 && va(&app, 1, 70, 150) == 255,
+              "switch: both layers hold something");
+        app_menu_action(&app, MI_SWITCH);
+
+        ui_box_rect(&app, &bx0, &by0, &bx1, &by1);
+        CHECK(app.undo.n == 3, "switch: the exchange is one undo step");
+        CHECK(app.cv.active == 1, "switch: the active layer stays where it was");
+        CHECK(canvas_get(&app.cv, 0, 70, 150) == 0xF800 &&
+              canvas_alpha_at(&app.cv, 0, 70, 150) == 255,
+              "switch: what layer 2 held is now on layer 1");
+        CHECK(canvas_get(&app.cv, 1, 40, 100) == 0x0000 &&
+              canvas_alpha_at(&app.cv, 1, 40, 100) == 255,
+              "switch: and layer 2 got what layer 1 held");
+        CHECK(canvas_get(&app.cv, 0, 40, 100) == BG_COLOR &&
+              canvas_alpha_at(&app.cv, 0, 40, 100) == 255,
+              "switch: the sheet stays at the bottom, it does not move up");
+        CHECK(canvas_alpha_at(&app.cv, 1, 70, 150) == 0,
+              "switch: the old sheet leaves no overlay behind");
+        CHECK(px(&app, 40, 100) == 0x0000 && px(&app, 70, 150) == 0xF800,
+              "switch: the picture on screen does not change");
+        app_render_only(&app);
+        CHECK(plat_fb()[200 * SCREEN_W + 80] == 0x0000 &&
+              plat_fb()[300 * SCREEN_W + 140] == 0xF800,
+              "switch: the screen is redrawn after the exchange");
+        CHECK(bx1 - bx0 == UI_BOX_W + 2, "box: the status box geometry");
+
+        key(&app, K_Z);
+        CHECK(canvas_get(&app.cv, 0, 40, 100) == 0x0000 &&
+              canvas_get(&app.cv, 0, 70, 150) == BG_COLOR,
+              "switch: undo puts layer 1 back the way it was");
+        CHECK(canvas_get(&app.cv, 1, 70, 150) == 0xF800 &&
+              canvas_alpha_at(&app.cv, 1, 40, 100) == 0,
+              "switch: undo puts layer 2 back the way it was");
+        key(&app, K_CARET);
+        CHECK(canvas_get(&app.cv, 0, 70, 150) == 0xF800,
+              "switch: redo exchanges again");
+    }
+
+    /* 20 - MERGE is a single undoable step that also restores the layer state
+     *      (which layer is active, which one is shown) */
+    {
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.screen = SCREEN_MAIN;
+        app.tool = TOOL_PENCIL;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.size = 4;
+        app.pal.slot[0].col = 0x0000; app.pal.slot[0].a = 255;
+        app.pal.slot[2].col = 0xF800; app.pal.slot[2].a = 255;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+
+        app.pal.cur = 0;
+        stroke(&app, 80, 200, 80, 200);      /* black on layer 1 */
+        key(&app, K_EQUALS);                 /* draw the top layer   */
+        app.pal.cur = 2;
+        stroke(&app, 140, 300, 140, 300);    /* red on layer 2       */
+        key(&app, K_X);                      /* ...and hide it       */
+        CHECK(app.vis[1] == 0 && app.cv.active == 1, "merge: layer 2 hidden");
+
+        app_menu_action(&app, MI_MERGE);
+        CHECK(app.undo.n == 3, "merge: exactly one undo step");
+        CHECK(canvas_get(&app.cv, 0, 70, 150) == 0xF800,
+              "merge: the top layer is pressed onto the bottom one");
+        CHECK(canvas_alpha_at(&app.cv, 1, 70, 150) == 0,
+              "merge: the top layer is empty afterwards");
+        CHECK(app.cv.active == 0 && app.vis[1] == 1,
+              "merge: layer 1 is active and layer 2 is ready to draw on");
+        CHECK(canvas_get(&app.cv, 0, 40, 100) == 0x0000,
+              "merge: the bottom layer keeps its own pixels");
+        CHECK(px(&app, 70, 150) == 0xF800, "merge: the merged pixel shows up");
+
+        key(&app, K_Z);
+        CHECK(app.undo.n == 2 && app.undo.nr == 1, "merge: undo pops that one step");
+        CHECK(app.cv.active == 1 && app.vis[1] == 0,
+              "merge: undo restores the active layer and the hidden one");
+        CHECK(canvas_alpha_at(&app.cv, 0, 70, 150) == 255 &&
+              canvas_get(&app.cv, 0, 70, 150) == BG_COLOR,
+              "merge: layer 1 is the paper again");
+        CHECK(canvas_get(&app.cv, 1, 70, 150) == 0xF800 &&
+              canvas_alpha_at(&app.cv, 1, 70, 150) == 255,
+              "merge: layer 2 has its content back");
+        CHECK(px(&app, 70, 150) == BG_COLOR,
+              "merge: and it is hidden again, so the screen agrees");
+
+        key(&app, K_CARET);
+        CHECK(app.cv.active == 0 && app.vis[1] == 1 &&
+              canvas_get(&app.cv, 0, 70, 150) == 0xF800,
+              "merge: redo merges again");
+
+        /* merging into an empty top layer is not an edit at all: it must not
+         * swallow an undo press (that is what made the history look shuffled) */
+        app.undo.n = 1;
+        app.undo.nr = 2;
+        app_menu_action(&app, MI_MERGE);
+        CHECK(app.undo.n == 1, "merge: an empty top layer does not burn a step");
+        CHECK(app.undo.nr == 2, "merge: and it keeps the redo branch");
+        app.undo.nr = 0;
+    }
+
+    /* 21 - the status box carries the brush size and the undo/redo counters */
+    {
+        uint32_t h0, h1, h2, h3;
+        int x0, y0, x1, y1;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.screen = SCREEN_MAIN;
+        app.tool = TOOL_PENCIL;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.pal.cur = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app.size = 4;
+        app.opacity = 100;
+        app_invalidate_all(&app);
+        app_render_only(&app);
+        ui_box_rect(&app, &x0, &y0, &x1, &y1);
+        h0 = hash_rect(x0 + 4, y0 + 16, x1 - 4, y1 - 2);
+
+        app.size = 12;                       /* the size line must change */
+        app_render_only(&app);
+        h1 = hash_rect(x0 + 4, y0 + 16, x1 - 4, y1 - 2);
+        CHECK(h0 != h1, "box: the brush size is printed");
+
+        app.size = 4;
+        app.undo.n = 5;                      /* the counter line must change */
+        app.undo.nr = 2;
+        app_render_only(&app);
+        h2 = hash_rect(x0 + 4, y0 + 16, x1 - 4, y1 - 2);
+        CHECK(h2 != h0, "box: the undo/redo counters are printed");
+        app.undo.n = 5;
+        app.undo.nr = 7;
+        app_render_only(&app);
+        h3 = hash_rect(x0 + 4, y0 + 16, x1 - 4, y1 - 2);
+        CHECK(h3 != h2, "box: the redo counter moves on its own");
+        app.undo.n = 0;
+        app.undo.nr = 0;
+
+        /* a finished stroke pushes its own rectangle, and the counters get a
+         * separate small push - never a full screen refresh */
+        app.size = 4;
+        app_render(&app);
+        host_reset_presents();
+        stroke(&app, 200, 200, 210, 210);
+        app_render(&app);
+        {
+            int i, n = host_present_count();
+            int saw_box = 0, saw_full = 0, saw_stroke = 0;
+            int bx0, by0, bx1, by1;
+
+            ui_box_rect(&app, &bx0, &by0, &bx1, &by1);
+            for (i = 0; i < n; i++) {
+                int ax0, ay0, ax1, ay1;
+                host_present_at(i, &ax0, &ay0, &ax1, &ay1);
+                if (ax0 == 0 && ay0 == 0 && ax1 == SCREEN_W && ay1 == SCREEN_H)
+                    saw_full = 1;
+                if (ax0 == bx0 && ay0 == by0 && ax1 == bx1 && ay1 == by1)
+                    saw_box = 1;
+                if (ax1 - ax0 < 80 && ay1 - ay0 < 80)
+                    saw_stroke = 1;
+            }
+            CHECK(saw_box, "present: the counters are pushed in their own rect");
+            CHECK(saw_stroke, "present: the stroke keeps its small rect");
+            CHECK(!saw_full, "present: committing a stroke is not a full redraw");
+        }
+        key(&app, K_Z);
+    }
+
+    /* 22 - the menu shows the battery, sampled every time it opens */
+    {
+        uint32_t h574, h450, hnone;
+        int i, dirty_below = 0;
+
+        app.screen = SCREEN_MAIN;
+        host_set_battery_cv(574);
+        app_menu_open(&app);
+        CHECK(app.screen == SCREEN_MENU, "menu: opens");
+        CHECK(app.bat_cv == 574, "battery: sampled when the menu opens");
+        app_render_only(&app);
+        h574 = hash_rect(150, 4, SCREEN_W - 48, 30);
+        shot(&app, "09_menu_battery.bmp");
+
+        app.screen = SCREEN_MAIN;
+        host_set_battery_cv(450);            /* nearly empty: other number   */
+        app_menu_open(&app);
+        CHECK(app.bat_cv == 450, "battery: a new reading replaces the old one");
+        app_render_only(&app);
+        h450 = hash_rect(150, 4, SCREEN_W - 48, 30);
+        CHECK(h574 != h450, "battery: the percentage is drawn in the header");
+
+        app.screen = SCREEN_MAIN;
+        host_set_battery_cv(-1);             /* no reading at all */
+        app_menu_open(&app);
+        CHECK(app.bat_cv == -1, "battery: an unknown reading is kept as unknown");
+        app_render_only(&app);
+        hnone = hash_rect(150, 4, SCREEN_W - 48, 30);
+        CHECK(hnone != h574 && hnone != h450, "battery: N/A looks different");
+
+        /* the footer used to run off the bottom edge of the screen */
+        for (i = ui_menu_bottom(); i < SCREEN_H; i++) {
+            int x;
+            for (x = 0; x < SCREEN_W; x++)
+                if (plat_fb()[i * SCREEN_W + x] != 0x0000)
+                    dirty_below++;
+        }
+        CHECK(dirty_below == 0, "menu: nothing is drawn below the EXIT button");
+        key(&app, K_EXE);
+        CHECK(app.screen == SCREEN_MAIN, "menu: EXE closes it again");
+        host_set_battery_cv(555);
     }
 
     app_dispose(&app);
