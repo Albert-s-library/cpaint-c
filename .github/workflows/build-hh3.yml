@@ -47,14 +47,17 @@ jobs:
                   end = max(end, p[2] + p[5])
           span = end - base
           print('file      : %6d bytes' % len(d))
-          print('base      : %#010x' % base)
-          print('end       : %#010x  (RAM ends at 0x8cffffff)' % end)
-          print('app span  : %6d bytes of the 65536 byte app area' % span)
-          if span > 62000:
-              print('::error::app image is %d bytes, it does not fit the 64 KB app area' % span)
+          print('load base : %#010x  (must be 0x8c052800, the vbak region)' % base)
+          print('load end  : %#010x' % end)
+          print('app span  : %6d bytes of the ~330 KB vbak region' % span)
+          if base != 0x8C052800:
+              print('::error::the image is not linked into vbak (base %#x)' % base)
               sys.exit(1)
-          if span > 60000:
-              print('::warning::app image is close to the 64 KB limit (%d bytes)' % span)
+          if span > 300000:
+              print('::error::the image (%d bytes) no longer fits vbak' % span)
+              sys.exit(1)
+          if span > 200000:
+              print('::warning::the image is getting big for vbak (%d bytes)' % span)
           PY
       - name: Upload artifact
         uses: actions/upload-artifact@v4

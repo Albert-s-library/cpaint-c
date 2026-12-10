@@ -1,8 +1,41 @@
-/* main.c - HollyHock-3 entry point */
+/* main.c - HollyHock-3 entry point
+ *
+ * The application image is linked into the vbak region (0x8C052800, ~330 KB,
+ * see "Overcoming the 64kb App Size Limit" in the wiki).  That region is the
+ * one the OS normally uses to back the screen up, so calcInit/calcExit have to
+ * take a copy of the VRAM themselves - exactly what the weak defaults in
+ * sdk/calc/calc.cpp do, only through the heap instead of vbak.
+ */
 #include <appdef.h>
+#include <sdk/calc/calc.h>
+#include <sdk/os/lcd.h>
+
+#include <stdlib.h>
+#include <string.h>
 
 #include "app.h"
 #include "plat.h"
+
+#define VRAM_PIXELS ((size_t)320 * 528)
+static uint16_t *g_vram_bak;
+
+extern "C" void calcInit(void)
+{
+    g_vram_bak = (uint16_t *)malloc(VRAM_PIXELS * sizeof(uint16_t));
+    if (!g_vram_bak)
+        return;
+    memcpy(g_vram_bak, LCD_GetVRAMAddress(), VRAM_PIXELS * sizeof(uint16_t));
+}
+
+extern "C" void calcExit(void)
+{
+    if (!g_vram_bak)
+        return;
+    memcpy(LCD_GetVRAMAddress(), g_vram_bak, VRAM_PIXELS * sizeof(uint16_t));
+    LCD_Refresh();
+    free(g_vram_bak);
+    g_vram_bak = NULL;
+}
 
 APP_NAME("CPaint-C")
 APP_DESCRIPTION("Pixel painter: 2 alpha layers, undo/redo, selection, zoom")

@@ -19,9 +19,9 @@ APP      = cpaint
 SH4_CC   = sh4a_nofpueb-elf-g++
 SH4_LD   = sh4a_nofpueb-elf-g++
 SH4_STRIP= sh4a_nofpueb-elf-strip
-SH4_FLAGS= -ffunction-sections -fdata-sections -Os -flto -fno-exceptions -fno-rtti \
+SH4_FLAGS= -ffunction-sections -fdata-sections -Os -fno-exceptions -fno-rtti \
            -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics \
-           -fno-use-cxa-atexit
+           -fno-use-cxa-atexit -fmerge-all-constants
 SH4_CXX  = -x c++ -std=c++20
 
 # the official toolchain image has the SDK at /sdk
@@ -51,7 +51,8 @@ hh3:
 	mkdir -p build/hh3
 	$(SH4_CC) $(SH4_CXX) -c $(SH4_FLAGS) -Wall -Wextra -I$(SDK_DIR)/include -Isrc $(CORE_SRC) platform/hh3/plat_hh3.c platform/hh3/main.c
 	mv *.o build/hh3/
-	$(SH4_LD) $(SH4_FLAGS) -Wl,--gc-sections -L$(SDK_DIR) -o build/hh3/$(APP).elf build/hh3/*.o -lsdk
+	$(SH4_LD) $(SH4_FLAGS) -Wl,--gc-sections -Wl,-Ttext-segment,0x8C052800 \
+		-L$(SDK_DIR) -o build/hh3/$(APP).elf build/hh3/*.o -lsdk
 	$(SH4_STRIP) -o build/hh3/$(APP).hh3 build/hh3/$(APP).elf
 	@ls -l build/hh3/$(APP).hh3
 
