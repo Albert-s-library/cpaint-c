@@ -26,7 +26,10 @@ longDescription: |
 
   ## Features
 
-  - Two 8 bit alpha layers, each one can be hidden, cleared, merged or switched on its own
+  - Two 8 bit alpha layers, each one can be hidden, cleared, merged or exchanged with the other
+  - Merge and layer exchange are single undo steps and bring the layer state back with them
+  - A status box on the canvas shows the active layer, zoom, brush size, opacity and how many undo / redo steps are left
+  - Battery gauge in the menu header (voltage and percentage, read every time the menu opens)
   - Brush size, spacing, opacity and flow; opacity 0 paints transparency, which means it erases
   - A transparent colour in the colour picker: paint with it or fill with it to clear areas
   - Smooth strokes: sampled points are joined with a quadratic curve, and no sample is dropped
@@ -43,11 +46,11 @@ longDescription: |
   | + / - | Brush size |
   | EXE | Zoom |
   | Arrow keys | Pan |
-  | = | Switch layer |
+  | = | Choose the layer to draw on |
   | x | Show or hide the active layer |
   | z / ^ | Undo / redo |
   | 7 / 8 / 9 | Save, load, export BMP |
-  | 0 or CLEAR | Open the menu (the power switch is inside) |
+  | 0 or CLEAR | Open the menu (power switch, merge, layer exchange, battery) |
 
   ## Requirements
 
