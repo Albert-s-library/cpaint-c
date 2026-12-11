@@ -1345,6 +1345,101 @@ int main(void)
         app_invalidate_all(&app);
     }
 
+    /* 27 - brush spacing really spreads the dabs out */
+    {
+        int x, ink, holes;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.shape = SHAPE_NONE;
+        app.tool = TOOL_PENCIL;
+        app.size = 1;
+        app.opacity = 100;
+        app.flow = 100;
+        app.pal.cur = 0;
+
+        app.spacing = 1;
+        stroke(&app, 40, 200, 240, 200);         /* canvas (20,100)..(120,100) */
+        holes = 0;
+        for (x = 20; x <= 120; x++)
+            if (canvas_get(&app.cv, 0, x, 100) != 0x0000)
+                holes++;
+        CHECK(holes == 0, "spacing 1: the line is solid");
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        app.spacing = 8;
+        stroke(&app, 40, 200, 240, 200);
+        ink = 0;
+        holes = 0;
+        for (x = 20; x <= 120; x++) {
+            if (canvas_get(&app.cv, 0, x, 100) == 0x0000)
+                ink++;
+            else
+                holes++;
+        }
+        CHECK(ink >= 6 && ink <= 25, "spacing 8: the dabs are spread out");
+        CHECK(holes > 60, "spacing 8: there are gaps between them");
+        app.spacing = 1;
+    }
+
+    /* 28 - the +/- keys move the brush size by one */
+    {
+        app.size = 5;
+        key(&app, K_ADD);
+        CHECK(app.size == 6, "keys: + is one pixel");
+        key(&app, K_SUB);
+        key(&app, K_SUB);
+        CHECK(app.size == 4, "keys: - is one pixel too");
+    }
+
+    /* 29 - only the colour in use carries a frame in the bar */
+    {
+        app.screen = SCREEN_MAIN;
+        app.sel_state = SEL_NONE;
+        app.shape = SHAPE_NONE;
+        app.pal.cur = 3;
+        app_invalidate_all(&app);
+        app_render_only(&app);
+        CHECK(plat_fb()[UI_ROW2_Y * SCREEN_W + 3 * UI_SW_W] == 0xF800,
+              "bar: the colour in use has the red frame");
+        app.pal.cur = 0;
+        app_invalidate_all(&app);
+        app_render_only(&app);
+        CHECK(plat_fb()[UI_ROW2_Y * SCREEN_W + 0 * UI_SW_W] == 0xF800,
+              "bar: the red frame follows the selection");
+        CHECK(plat_fb()[UI_ROW2_Y * SCREEN_W + 3 * UI_SW_W] == 0x0000,
+              "bar: the slot left behind has no frame at all");
+    }
+
+    /* 30 - the transparent checkerboard stays inside its cell */
+    {
+        uint16_t *fb = plat_fb();
+        cp_color tc;
+        int bx = 200, by = 360, bw = 34, bh = 28;   /* not multiples of 4 */
+        int x, y, outside = 0;
+
+        for (y = by - 2; y < by + bh + 2; y++)
+            for (x = bx - 2; x < bx + bw + 2; x++)
+                fb[y * SCREEN_W + x] = 0x1234;
+        tc.col = 0;
+        tc.a = 0;
+        ui_swatch(fb, bx, by, bw, bh, &tc);
+        for (y = by - 2; y < by + bh + 2; y++)
+            for (x = bx - 2; x < bx + bw + 2; x++) {
+                int inside = (x >= bx && x < bx + bw && y >= by && y < by + bh);
+                if (!inside && fb[y * SCREEN_W + x] != 0x1234)
+                    outside++;
+            }
+        CHECK(outside == 0, "swatch: the checkerboard does not spill out");
+        app_invalidate_all(&app);
+    }
+
     app_dispose(&app);
 
     printf("\n%d checks, %d failures\n", checks, failures);

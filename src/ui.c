@@ -161,7 +161,11 @@ void ui_swatch(uint16_t *fb, int x, int y, int w, int h, const cp_color *c)
         for (yy = 0; yy < h; yy += 4) {
             for (xx = 0; xx < w; xx += 4) {
                 uint16_t col = (((xx / 4) + (yy / 4)) & 1) ? 0x0000 : UI_FG;
-                ui_fill(fb, x + xx, y + yy, 4, 4, col);
+                /* the last block is clipped: a 4 px block would spill out of
+                 * the frame whenever the cell is not a multiple of 4 */
+                int bw = (w - xx < 4) ? (w - xx) : 4;
+                int bh = (h - yy < 4) ? (h - yy) : 4;
+                ui_fill(fb, x + xx, y + yy, bw, bh, col);
             }
         }
         ui_fill(fb, x, y + h / 2 - 1, w, 2, UI_ACC);   /* red bar = empty */
@@ -521,10 +525,11 @@ static void draw_bar(cp_app *a, uint16_t *fb)
     for (i = 0; i < CP_COLOR_SLOTS; i++) {
         int x = i * SW_W;
         ui_swatch(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, &a->pal.slot[i]);
+        /* exactly one frame: the colour that is in use.  A second (white)
+         * frame for the "slot OK writes into" only confused people - it stays
+         * in the colour screen, where editing happens. */
         if (i == a->pal.cur)
             ui_frame(fb, x, ROW2_Y, SW_W, SW_H, UI_ACC);
-        else if (i == a->pal.edit)
-            ui_frame(fb, x, ROW2_Y, SW_W, SW_H, UI_FG);
         else
             ui_frame(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, UI_BG);
     }
@@ -548,7 +553,8 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
     char lay[8], mid[32], cnt[32], shp[16];
 
     cp_fmt(lay, sizeof(lay), "L%d", a->cv.active + 1);
-    cp_fmt(mid, sizeof(mid), "ZOOM %dX SIZE %d A%d", a->zoom, a->size, a->opacity);
+    cp_fmt(mid, sizeof(mid), "%dX SIZE %d OPACITY %d", a->zoom, a->size,
+           a->opacity);
     cp_fmt(cnt, sizeof(cnt), "UNDO %d REDO %d%s", a->undo.n, a->undo.nr,
            vis ? "" : " HID");
 
@@ -669,7 +675,8 @@ static void ui_render_menu(cp_app *a)
         "7 8 9 SAVE / LOAD / EXPORT BMP",
         "0 OR CLEAR  OPEN THIS MENU",
         "SWAP MOVES THE BOX, MERGE IS UNDOABLE",
-        "SWITCH EXCHANGES WHAT L1 AND L2 HOLD"
+        "SWITCH EXCHANGES WHAT L1 AND L2 HOLD",
+        "BOX = ZOOM, SIZE, OPACITY, UNDO / REDO"
     };
     uint16_t *fb = plat_fb();
     int i;
@@ -929,9 +936,11 @@ static void ui_render_brush(cp_app *a)
         ui_fill(fb, 8 + pos - 3, y + 18, 7, BS_TRACK_H, UI_FG);
     }
 
-    ui_text5(fb, 10, 376, "OPACITY = THE CEILING OF ONE STROKE", UI_DIM, 1);
-    ui_text5(fb, 10, 388, "FLOW = HOW MUCH EVERY STAMP ADDS", UI_DIM, 1);
-    ui_text5(fb, 10, 400, "OPACITY 0 PAINTS TRANSPARENCY", UI_DIM, 1);
+    ui_text5(fb, 10, 364, "SIZE = DAB WIDTH IN PIXELS", UI_DIM, 1);
+    ui_text5(fb, 10, 376, "SPACING = PIXELS BETWEEN DABS, 1 = SOLID", UI_DIM, 1);
+    ui_text5(fb, 10, 388, "OPACITY = THE CEILING OF ONE STROKE", UI_DIM, 1);
+    ui_text5(fb, 10, 400, "FLOW = HOW MUCH EVERY DAB ADDS", UI_DIM, 1);
+    ui_text5(fb, 10, 412, "OPACITY 0 PAINTS TRANSPARENCY", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);

@@ -868,14 +868,19 @@ static void stroke_put(cp_app *a, int cx, int cy)
     app_mark_canvas(a, cx - half, cy - half, cx - half + s, cy - half + s);
 }
 
-/* Bresenham walk between two canvas points honouring the stamp spacing */
+/* Bresenham walk between two canvas points honouring the stroke spacing.
+ *
+ * The distance counter lives on the stroke, not on the call: a stroke is fed
+ * to this in many short pieces (every sample of the smoothing curve), and a
+ * per-call counter stamped the first pixel of *every* piece - which is why
+ * raising SPACING changed nothing. */
 static void stroke_seg(cp_app *a, int x0, int y0, int x1, int y1)
 {
     int dx = x1 - x0, dy = y1 - y0;
     int sx = dx < 0 ? -1 : 1;
     int sy = dy < 0 ? -1 : 1;
     int err, e2;
-    int counter = a->spacing > 0 ? (a->spacing - 1) : 0;
+    int step = a->spacing > 0 ? a->spacing : 1;
 
     if (dx < 0) dx = -dx;
     if (dy < 0) dy = -dy;
@@ -887,10 +892,9 @@ static void stroke_seg(cp_app *a, int x0, int y0, int x1, int y1)
         e2 = 2 * err;
         if (e2 > -dy) { err -= dy; x0 += sx; }
         if (e2 < dx)  { err += dx; y0 += sy; }
-        counter++;
-        if (counter >= a->spacing) {
+        if (++a->spacing_acc >= step) {
             stroke_put(a, x0, y0);
-            counter = 0;
+            a->spacing_acc = 0;
         }
     }
 }
@@ -987,6 +991,7 @@ static int stroke_begin(cp_app *a, int cx, int cy)
     a->stroke_ended = 0;
     a->drawing = 1;
     a->have_mid = 0;
+    a->spacing_acc = 0;             /* spacing counts from the start of a stroke */
     a->lb_x = cx;
     a->lb_y = cy;
     stroke_put(a, cx, cy);
@@ -1419,8 +1424,8 @@ static void main_key(cp_app *a, int key)
     case K_5: app_tool_select(a, TOOL_SELECT); return;
     case K_6: app_tool_select(a, TOOL_PAN);    return;
 
-    case K_ADD: brush_set(a, BR_SIZE, a->size + 2); break;
-    case K_SUB: brush_set(a, BR_SIZE, a->size - 2); break;
+    case K_ADD: brush_set(a, BR_SIZE, a->size + 1); break;
+    case K_SUB: brush_set(a, BR_SIZE, a->size - 1); break;
 
     case K_EXE:
         set_zoom_index(a, zoom_index(a) + 1);

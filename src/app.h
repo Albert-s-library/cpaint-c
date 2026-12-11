@@ -53,6 +53,7 @@ typedef struct {
     int vis[CP_LAYERS];
 
     int size, spacing, opacity, flow;
+    int spacing_acc;        /* px walked since the last dab (spacing) */
 
     /* shape tool: the outline that is being placed, and the taps so far */
     int shape;              /* SHAPE_* or SHAPE_NONE */
