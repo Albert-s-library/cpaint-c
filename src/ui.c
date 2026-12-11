@@ -942,8 +942,8 @@ static void ui_render_brush(cp_app *a)
     ui_text5(fb, 10, 352, "SPACING = PIXELS BETWEEN DABS, 1 = SOLID", UI_DIM, 1);
     ui_text5(fb, 10, 364, "OPACITY = CEILING OF ONE STROKE, 0 = ERASE", UI_DIM, 1);
     ui_text5(fb, 10, 376, "FLOW = HOW MUCH EVERY DAB ADDS", UI_DIM, 1);
-    ui_text5(fb, 10, 388, "EDGE 1 = HALF PIXELS AT THE JAGGIES ONLY", UI_DIM, 1);
-    ui_text5(fb, 10, 400, "EDGE 2 = ONE RING, 3 = TWO RINGS (50% + 25%)", UI_DIM, 1);
+    ui_text5(fb, 10, 388, "EDGE 1 INNER CORNER, 2 INNER + OUTER,", UI_DIM, 1);
+    ui_text5(fb, 10, 400, "3 CORNERS 50% PLUS 30% ON THE STRAIGHT BITS", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
@@ -1128,7 +1128,7 @@ static void ui_render_shape(cp_app *a)
         "3 TAPS: ONE EDGE, THEN WIDTH",
         "3 TAPS: MAJOR AXIS, THEN WIDTH",
         "DITHER, 2X2 GRID, 2 COLOURS",
-        "DITHER, RANDOM DOTS, 2 COLOURS",
+        "DITHER, DOTS AND CROSSES, 2 COLOURS",
         "DITHER, 3 COLOURS, TIGHT RAMP"
     };
     uint16_t *fb = plat_fb();

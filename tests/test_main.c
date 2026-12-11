@@ -1590,20 +1590,21 @@ int main(void)
         stroke(&app, 40, 120, 120, 200);
         jaggie = half_pixels(&app, 128);
         CHECK(jaggie > 0, "edge 1: the jaggies get a half pixel");
-        CHECK(half_pixels(&app, 64) == 0, "edge 1: only one layer");
+        CHECK(half_pixels(&app, 76) == 0, "edge 1: only one shade");
 
         canvas_blank(&app.cv, 1);
         app.aa = 2;
         stroke(&app, 40, 120, 120, 200);
         ring2 = half_pixels(&app, 128);
-        CHECK(ring2 > jaggie, "edge 2: one shade, but with a strip along the run");
-        CHECK(half_pixels(&app, 64) == 0, "edge 2: still one layer");
+        CHECK(ring2 > jaggie, "edge 2: inner and outer corners both get a pixel");
+        CHECK(half_pixels(&app, 76) == 0, "edge 2: still one shade");
 
         canvas_blank(&app.cv, 1);
         app.aa = 3;
         stroke(&app, 40, 120, 120, 200);
-        CHECK(half_pixels(&app, 64) > 0, "edge 3: a second, fainter shade");
-        CHECK(half_pixels(&app, 128) == ring2, "edge 3: the corner pixels are unchanged");
+        CHECK(half_pixels(&app, 128) > 0, "edge 3: the corners stay at 50%");
+        CHECK(half_pixels(&app, 76) > 0,
+              "edge 3: a 30% run along the straight part");
         {
             int x, y, found = 0;
             for (y = 55; y < 105 && !found; y++)

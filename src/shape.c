@@ -205,6 +205,40 @@ static const uint8_t BAYER8[64] = {
     63, 31, 55, 23, 61, 29, 53, 21
 };
 
+/* Clustered dot matrix (the classic 4x4 halftone screen): the levels of this
+ * matrix are not a chessboard but a dot that grows into a cross and then
+ * closes up, which is the "dots and plus signs" pattern pixel artists use for
+ * a gradient.  Rows are shifted by two every other row (a 45 degree screen),
+ * so the clusters sit on a diagonal lattice instead of a square grid: regular,
+ * but not obviously tiled. */
+static const uint8_t CLUSTER4[16] = {
+    12,  5,  6, 13,
+     4,  0,  1,  7,
+    11,  3,  2,  8,
+    15, 10,  9, 14
+};
+
+/* Threshold for the clustered dot screen.  The matrix alone gives a perfectly
+ * mechanical grid; a small stable offset per cell (the same for every pixel of
+ * that cell, so it never sparks) loosens the lattice into the scattered dots
+ * and plus signs of the reference pattern, while the screen keeps the ramp
+ * ordered. */
+static int cluster_thr(int x, int y)
+{
+    int yy = y & 3;
+    int xx = (x + ((y >> 1) & 1) * 2) & 3;
+    unsigned h = (unsigned)((x >> 2) * 73856093) ^ (unsigned)((y >> 3) * 19349663);
+    int t;
+
+    h ^= h >> 13;
+    t = CLUSTER4[yy * 4 + xx] * 4 + (int)(h & 7u) * 2 - 7;
+    if (t < 0)
+        t = 0;
+    if (t > 60)
+        t = 60;
+    return t;
+}
+
 static uint16_t lerp565(uint16_t a, uint16_t b, int t)   /* t: 0..256 */
 {
     int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
@@ -247,7 +281,6 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
     int vx, vy, hx, hy, vv, hh2, hlen, wn, i, x, y;
     int minx, miny, maxx, maxy;
     static uint16_t ta[CP_W + 1], tb[CP_W + 1];
-    static int err_cur[CP_W + 2], err_nxt[CP_W + 2];   /* Floyd-Steinberg */
     int uhx = 0, uhy = 0;
 
     if (!rect_corners(xs, ys, cx, cy))
@@ -310,17 +343,7 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
     if (maxx > CP_W - 1) maxx = CP_W - 1;
     if (maxy > CP_H - 1) maxy = CP_H - 1;
 
-    for (i = 0; i < CP_W + 2; i++) {
-        err_cur[i] = 0;
-        err_nxt[i] = 0;
-    }
-
     for (y = miny; y <= maxy; y++) {
-        int ltr = (mode != 1) || ((y & 1) == 0);   /* serpentine for FS */
-
-        for (i = 0; i < CP_W + 2; i++)
-            err_nxt[i] = 0;
-
         for (x = minx; x <= maxx; x++) {
             int dx = x - cx[0], dy = y - cy[0];
             int strip = (dx * vx + dy * vy) * 256 / vv;      /* along  */
@@ -351,29 +374,11 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
                     lvl = 3;
                 col = lerp565(ca, cb, lvl * 256 / 3);
             } else if (mode == 1) {
-                /* Floyd-Steinberg: the error of every pixel is pushed to its
-                 * neighbours, so the dots clump and look organic instead of
-                 * like white noise */
-                int t = w + err_cur[x + 1];
-                int e;
-
-                if (t > 128) {
-                    col = cb;
-                    e = t - 256;
-                } else {
-                    col = ca;
-                    e = t;
-                }
-                {
-                    int step = ltr ? 1 : -1;
-                    int a = ltr ? 7 : 7, b2 = ltr ? 3 : 3;
-                    (void)a;
-                    (void)b2;
-                    err_cur[x + 1 + step] += e * 7 / 16;
-                    err_nxt[x + 1 - step] += e * 3 / 16;
-                    err_nxt[x + 1] += e * 5 / 16;
-                    err_nxt[x + 1 + step] += e * 1 / 16;
-                }
+                /* clustered dot: a dot that grows into a cross, on a 45
+                 * degree lattice - regular, but with the scattered dot/plus
+                 * look of the reference pattern dither, not white noise */
+                int t = (w * 61) / 256;                  /* 0..60 */
+                col = (t > cluster_thr(x, y)) ? cb : ca;
             } else {
                 /* 2x2 grid, two colours: the coarse retro pattern */
                 int m = BAYER2[(y & 1) * 2 + (x & 1)] * 16;   /* 0..48 */
@@ -382,8 +387,6 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
             canvas_set(c, layer, x, y, col);
         }
 
-        for (i = 0; i < CP_W + 2; i++)
-            err_cur[i] = err_nxt[i];
     }
 }
 
