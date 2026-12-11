@@ -211,6 +211,17 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             push_event(&ev);
         return 0;
 
+    case WM_KEYUP:
+        /* the calculator layer sends a release as well; without it the app
+         * cannot tell a new press of z from a repeat of the one still held */
+        memset(&ev, 0, sizeof(ev));
+        ev.type = EV_KEY;
+        ev.key = map_vk(wp);
+        ev.dir = KEYDIR_UP;
+        if (ev.key != K_OTHER)
+            push_event(&ev);
+        return 0;
+
     case WM_CHAR: {
         int ch = (int)wp;
         if (ch >= 32 && ch < 127) {
