@@ -21,10 +21,14 @@
 #define BG_COLOR 0xFFFFu    /* paper white, RGB565 */
 #define ALPHA_OPAQUE 255
 
-/* battery gauge, in centivolts (the fx-CP400 runs on 4x AAA: 6.00 V fresh,
- * 4.40 V is where the last bar goes) */
-#define BAT_FULL_CV  600
-#define BAT_EMPTY_CV 440
+/* Battery gauge in centivolts.  These are Casio's own four levels, the ones the
+ * OS (and the WinCE port) show: 3.47 V = 0 %, 3.83 V = 33 %, 4.29 V = 67 %,
+ * 4.75 V = 100 %.  One ADC count is about 10 mV of pack voltage, so 4.29 V
+ * reads as 67 % - the old 4.40..6.00 V ramp showed 0 % at 4.3 V. */
+#define BAT_L0_CV 347
+#define BAT_L1_CV 383
+#define BAT_L2_CV 429
+#define BAT_L3_CV 475
 
 /* tools (also the 1..6 key order) */
 enum {

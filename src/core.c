@@ -34,6 +34,16 @@ static inline void layer_erase_px(cp_layer *L, int layer, size_t i)
     }
 }
 
+/* When this is set the dabs only record coverage into it: the shape tool
+ * uses that to draw into the same mask the stroke engine uses, so both get
+ * the same anti aliasing pass (see app.c). */
+static uint8_t *g_cov_sink;
+
+void tool_cov_sink(uint8_t *cov)
+{
+    g_cov_sink = cov;
+}
+
 /* ---------------------------------------------------------------- canvas */
 
 int canvas_init(cp_canvas *c)
@@ -120,6 +130,37 @@ void canvas_erase(cp_canvas *c, int layer, int x, int y)
         return;
     L = &c->l[layer];
     layer_erase_px(L, layer, (size_t)y * CP_W + x);
+}
+
+/* Erase with a strength: 255 punches the usual hole (or gives the sheet its
+ * paper back), less than that fades the pixel towards "empty", which is how a
+ * soft brush edge erases softly instead of eating a hard ring. */
+void canvas_erase_cov(cp_canvas *c, int layer, int x, int y, int cov)
+{
+    cp_layer *L;
+    size_t i;
+
+    if (layer < 0 || layer >= CP_LAYERS)
+        return;
+    if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+        return;
+    if (cov <= 0)
+        return;
+    if (cov >= ALPHA_OPAQUE) {
+        canvas_erase(c, layer, x, y);
+        return;
+    }
+    L = &c->l[layer];
+    i = (size_t)y * CP_W + x;
+    if (layer_is_sheet(layer)) {
+        uint16_t oc;
+        uint8_t oa;
+        canvas_over(BG_COLOR, cov, L->col[i], L->a[i], &oc, &oa);
+        L->col[i] = oc;
+        L->a[i] = oa;
+    } else {
+        L->a[i] = (uint8_t)((L->a[i] * (255 - cov)) / 255);
+    }
 }
 
 uint16_t canvas_get(const cp_canvas *c, int layer, int x, int y)
@@ -773,10 +814,18 @@ static void stamp_px(cp_canvas *c, int layer, int x, int y, int erase,
 
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
+    if (cov <= 0)
+        return;
+    if (g_cov_sink) {                   /* record only, the caller flushes */
+        i = (size_t)y * CP_W + x;
+        if (cov > g_cov_sink[i])
+            g_cov_sink[i] = (uint8_t)(cov > 255 ? 255 : cov);
+        return;
+    }
     L = &c->l[layer];
     i = (size_t)y * CP_W + x;
     if (erase) {
-        layer_erase_px(L, layer, i);
+        canvas_erase_cov(c, layer, x, y, cov);   /* paper on the sheet */
         return;
     }
     canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
@@ -789,6 +838,9 @@ void tool_stamp(cp_canvas *c, int layer, uint16_t color, int erase,
 {
     int dx, dy;
     int half = (size - 1) / 2;
+
+    if (size < 1)
+        size = 1;
     for (dy = 0; dy < size; dy++)
         for (dx = 0; dx < size; dx++)
             stamp_px(c, layer, cx - half + dx, cy - half + dy, erase, color, 255);

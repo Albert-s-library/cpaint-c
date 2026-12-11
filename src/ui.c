@@ -44,8 +44,8 @@
 #define CS_BTN_H 48
 
 /* brush screen */
-#define BS_ROW_Y0 44
-#define BS_ROW_H  80
+#define BS_ROW_Y0 40
+#define BS_ROW_H  62
 #define BS_TRACK_H 22
 
 /* file dialog */
@@ -262,6 +262,7 @@ static int slider_value_range(int which, int *lo, int *hi)
     case BR_SPACING: *lo = 1; *hi = 16; break;
     case BR_OPACITY: *lo = 0; *hi = 100; break;
     case BR_FLOW:    *lo = 0; *hi = 100; break;
+    case BR_EDGE:    *lo = 0; *hi = 3; break;
     default: return 0;
     }
     return 1;
@@ -643,7 +644,7 @@ static void draw_battery(cp_app *a, uint16_t *fb, int xr, int y)
         ui_text5(fb, xr - ui_text5_w(NONE, 2), y + 1, NONE, UI_DIM, 2);
         return;
     }
-    pct = (a->bat_cv - BAT_EMPTY_CV) * 100 / (BAT_FULL_CV - BAT_EMPTY_CV);
+    pct = app_battery_percent(a->bat_cv);
     if (pct < 0)
         pct = 0;
     if (pct > 100)
@@ -905,13 +906,14 @@ static int brush_get(const cp_app *a, int which)
     case BR_SIZE: return a->size;
     case BR_SPACING: return a->spacing;
     case BR_OPACITY: return a->opacity;
+    case BR_EDGE: return a->aa;
     default: return a->flow;
     }
 }
 
 static void ui_render_brush(cp_app *a)
 {
-    static const char *NAMES[BR_COUNT] = { "SIZE", "SPACING", "OPACITY", "FLOW" };
+    static const char *NAMES[BR_COUNT] = { "SIZE", "SPACING", "OPACITY", "FLOW", "EDGE" };
     uint16_t *fb = plat_fb();
     int i;
 
@@ -936,11 +938,12 @@ static void ui_render_brush(cp_app *a)
         ui_fill(fb, 8 + pos - 3, y + 18, 7, BS_TRACK_H, UI_FG);
     }
 
-    ui_text5(fb, 10, 364, "SIZE = DAB WIDTH IN PIXELS", UI_DIM, 1);
-    ui_text5(fb, 10, 376, "SPACING = PIXELS BETWEEN DABS, 1 = SOLID", UI_DIM, 1);
-    ui_text5(fb, 10, 388, "OPACITY = THE CEILING OF ONE STROKE", UI_DIM, 1);
-    ui_text5(fb, 10, 400, "FLOW = HOW MUCH EVERY DAB ADDS", UI_DIM, 1);
-    ui_text5(fb, 10, 412, "OPACITY 0 PAINTS TRANSPARENCY", UI_DIM, 1);
+    ui_text5(fb, 10, 340, "SIZE = DAB WIDTH IN PIXELS", UI_DIM, 1);
+    ui_text5(fb, 10, 352, "SPACING = PIXELS BETWEEN DABS, 1 = SOLID", UI_DIM, 1);
+    ui_text5(fb, 10, 364, "OPACITY = CEILING OF ONE STROKE, 0 = ERASE", UI_DIM, 1);
+    ui_text5(fb, 10, 376, "FLOW = HOW MUCH EVERY DAB ADDS", UI_DIM, 1);
+    ui_text5(fb, 10, 388, "EDGE 1 = HALF PIXELS AT THE JAGGIES ONLY", UI_DIM, 1);
+    ui_text5(fb, 10, 400, "EDGE 2 = ONE RING, 3 = TWO RINGS (50% + 25%)", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);
@@ -1064,14 +1067,20 @@ static void ui_render_file(cp_app *a)
 
 /* ---------------------------------------------------------- shape picker */
 
-#define SH_ROW_Y0 70
-#define SH_ROW_H  72
-#define SH_CELL_H 60
+#define SH_ROW_Y0 62
+#define SH_ROW_H  62
+#define SH_CELL_H 54
 #define SH_COL_W  148
 #define SH_COL2_X 164
 
 static const char *SHAPE_NAMES[SHAPE_COUNT] = {
-    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE"
+    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE",
+    "SIMPLE", "PATTERN", "ADVANCED"
+};
+
+static const char *SHAPE_SUB[SHAPE_COUNT] = {
+    "", "2 PTS", "2 PTS", "2 PTS", "3 PTS", "3 PTS",
+    "DITHER 3 PTS", "DITHER 3 PTS", "DITHER 3 PTS"
 };
 
 int ui_shape_hit(int x, int y)
@@ -1083,7 +1092,7 @@ int ui_shape_hit(int x, int y)
     if (y < SH_ROW_Y0 || x < 8)
         return -1;
     row = (y - SH_ROW_Y0) / SH_ROW_H;
-    if (row > 2 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
+    if (row > 3 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
         return -1;
     if (x >= SH_COL2_X) {
         if (x >= SH_COL2_X + SH_COL_W)
@@ -1095,21 +1104,18 @@ int ui_shape_hit(int x, int y)
         col = 0;
     }
     idx = row * 2 + col;
-    if (idx >= SHAPE_ELLIPSE)                  /* the last row has one button */
-        return (idx == SHAPE_ELLIPSE - 1) ? SHAPE_ELLIPSE : -1;
+    if (idx >= SHAPE_COUNT - SHAPE_LINE)
+        return -1;
     return SHAPE_LINE + idx;
 }
 
 static void shape_button(uint16_t *fb, int x, int y, int w, int h, int shape,
                          int active)
 {
-    char buf[12];
-
     ui_fill(fb, x, y, w, h, active ? 0x39E7 : UI_BTN);
     ui_frame(fb, x, y, w, h, active ? UI_ON : UI_DIM);
-    text5_center(fb, x, y + 10, w, SHAPE_NAMES[shape], active ? UI_ON : UI_FG, 2);
-    cp_fmt(buf, sizeof(buf), "%d PTS", shape_points(shape));
-    text5_center(fb, x, y + 34, w, buf, UI_DIM, 1);
+    text5_center(fb, x, y + 8, w, SHAPE_NAMES[shape], active ? UI_ON : UI_FG, 2);
+    text5_center(fb, x, y + 32, w, SHAPE_SUB[shape], UI_DIM, 1);
 }
 
 static void ui_render_shape(cp_app *a)
@@ -1120,7 +1126,10 @@ static void ui_render_shape(cp_app *a)
         "2 TAPS: A CORNER AND THE SIZE",
         "2 TAPS: CENTRE, EDGE",
         "3 TAPS: ONE EDGE, THEN WIDTH",
-        "3 TAPS: MAJOR AXIS, THEN WIDTH"
+        "3 TAPS: MAJOR AXIS, THEN WIDTH",
+        "DITHER, 2X2 GRID, 2 COLOURS",
+        "DITHER, RANDOM DOTS, 2 COLOURS",
+        "DITHER, 3 COLOURS, TIGHT RAMP"
     };
     uint16_t *fb = plat_fb();
     int s;
@@ -1138,17 +1147,17 @@ static void ui_render_shape(cp_app *a)
     }
 
     for (s = SHAPE_LINE; s < SHAPE_COUNT; s++) {
-        int y = 300 + (s - SHAPE_LINE) * 13;
+        int y = 312 + (s - SHAPE_LINE) * 12;
         ui_text5(fb, 10, y, SHAPE_NAMES[s], UI_DIM, 1);
-        ui_text5(fb, 74, y, HELP[s], UI_DIM, 1);
+        ui_text5(fb, 80, y, HELP[s], UI_DIM, 1);
     }
-    ui_text5(fb, 10, 384, "THE OUTLINE USES THE CURRENT COLOUR,", UI_DIM, 1);
-    ui_text5(fb, 10, 398, "BRUSH SIZE AND LAYER, ONE UNDO STEP.", UI_DIM, 1);
-    ui_text5(fb, 10, 420, "A ROW 1 TOOL LEAVES SHAPE MODE.", UI_DIM, 1);
+    ui_text5(fb, 10, 424, "DITHER: 3 TAPS, THE FIRST TWO ARE THE LENGTH", UI_DIM, 1);
+    ui_text5(fb, 10, 436, "THE THIRD IS THE WIDTH; THE COLOURS ARE READ", UI_DIM, 1);
+    ui_text5(fb, 10, 448, "FROM BOTH ENDS, STRIP BY STRIP", UI_DIM, 1);
 
-    ui_fill(fb, 8, CS_BTN_Y, SCREEN_W - 16, CS_BTN_H, UI_BTN);
-    ui_frame(fb, 8, CS_BTN_Y, SCREEN_W - 16, CS_BTN_H, UI_FG);
-    text5_center(fb, 8, CS_BTN_Y + 17, SCREEN_W - 16, "BACK TO THE CANVAS",
+    ui_fill(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_BTN);
+    ui_frame(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_FG);
+    text5_center(fb, 8, CS_BTN_Y + 15, SCREEN_W - 16, "BACK TO THE CANVAS",
                  UI_FG, 2);
 }
 

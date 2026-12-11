@@ -13,6 +13,13 @@
 static const int ZOOMS[] = {2, 3, 4, 6, 8};
 #define ZOOM_COUNT ((int)(sizeof(ZOOMS) / sizeof(ZOOMS[0])))
 
+/* anti alias pass and coverage flush: defined with the stroke engine, also
+ * used by the shape tool (which rasterises its outline into the same mask) */
+static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
+                     int x0, int y0, int x1, int y1);
+static void cov_flush(cp_app *a, int layer, uint16_t color, int erase,
+                      int x0, int y0, int x1, int y1);
+
 static int clamp_int(int v, int lo, int hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -95,6 +102,22 @@ void app_menu_open(cp_app *a)
     a->screen = SCREEN_MENU;
     a->bat_cv = plat_battery_cv();
     app_mark_full(a);
+}
+
+/* Casio's own curve: 3.47 / 3.83 / 4.29 / 4.75 V -> 0 / 33 / 67 / 100 %.
+ * Piecewise linear so a half empty pack reads half empty, and a pack the OS
+ * calls 67 % at 4.29 V does not show up as "nearly empty" here. */
+int app_battery_percent(int cv)
+{
+    if (cv <= BAT_L0_CV)
+        return 0;
+    if (cv >= BAT_L3_CV)
+        return 100;
+    if (cv > BAT_L2_CV)
+        return 67 + (cv - BAT_L2_CV) * 33 / (BAT_L3_CV - BAT_L2_CV);
+    if (cv > BAT_L1_CV)
+        return 33 + (cv - BAT_L1_CV) * 34 / (BAT_L2_CV - BAT_L1_CV);
+    return (cv - BAT_L0_CV) * 33 / (BAT_L1_CV - BAT_L0_CV);
 }
 
 void app_toast(cp_app *a, const char *msg)
@@ -246,6 +269,7 @@ int app_init(cp_app *a)
     a->spacing = 1;
     a->opacity = 100;
     a->flow = 100;
+    a->aa = 0;
     a->br_sel = BR_SIZE;
     a->br_drag = -1;
     a->box_side = 0;
@@ -487,6 +511,7 @@ static void brush_set(cp_app *a, int which, int value)
     case BR_SPACING: a->spacing = clamp_int(value, 1, 16); break;
     case BR_OPACITY: a->opacity = clamp_int(value, 0, 100); break;
     case BR_FLOW:    a->flow = clamp_int(value, 0, 100); break;
+    case BR_EDGE:    a->aa = clamp_int(value, 0, 3); break;
     }
 }
 
@@ -496,6 +521,7 @@ static int brush_get(const cp_app *a, int which)
     case BR_SIZE: return a->size;
     case BR_SPACING: return a->spacing;
     case BR_OPACITY: return a->opacity;
+    case BR_EDGE: return a->aa;
     default: return a->flow;
     }
 }
@@ -778,9 +804,18 @@ static void shape_tap(cp_app *a, int cx, int cy)
         ys[i] = a->sp_y[i];
     }
     shape_bbox(a->shape, xs, ys, need, a->size, &x0, &y0, &x1, &y1);
-    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0, y0, x1, y1);
-    shape_draw(a->shape, &a->cv, a->cv.active, c->col, erase, xs, ys, need,
-               a->size);
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+
+    /* the outline is rasterised into the coverage mask first, so the same
+     * anti alias pass the pencil uses can soften it */
+    memset(a->cov, 0, (size_t)CP_W * CP_H);
+    tool_cov_sink(a->cov);
+    shape_draw(a->shape, &a->cv, a->cv.active, a->vis, c->col, erase,
+               xs, ys, need, a->size);
+    tool_cov_sink(NULL);
+    cov_flush(a, a->cv.active, c->col, erase, x0, y0, x1, y1);
+    aa_apply(a, a->cv.active, c->col, erase, x0, y0, x1, y1);
+
     a->sp_n = 0;
     app_mark_box(a);                   /* the box shows the tap counter */
     app_invalidate_all(a);
@@ -816,6 +851,127 @@ void app_tool_select(cp_app *a, int tool)
 
 /* ------------------------------------------------------------- strokes */
 
+/* ------------------------------------------------------- anti aliasing
+ *
+ * Selective anti aliasing, the way pixel art people do it (a 50% pixel in the
+ * notches of a staircase, never grey on every step):
+ *
+ *   EDGE 1  one 50% pixel per diagonal jaggie, straight edges stay sharp
+ *   EDGE 2  one 50% ring around the whole outline
+ *   EDGE 3  two rings: 50% then 25%
+ *
+ * The mask is the stroke coverage buffer: 1 = painted, 2 = first ring,
+ * 3 = second ring.  The ring pixels are painted with the brush colour at
+ * partial alpha, so they blend with whatever is underneath instead of
+ * covering it. */
+#define AA_EDGE_COV 128         /* 50% */
+#define AA_OUTER_COV 64         /* 25% */
+#define AA_INK 96               /* coverage above this counts as painted */
+
+static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
+                     int x0, int y0, int x1, int y1)
+{
+    uint8_t *m = a->cov;
+    int level = a->aa;
+    int x, y, pass;
+
+    if (level <= 0)
+        return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+
+    /* mask: 1 where the stroke painted something */
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * CP_W;
+        for (x = x0; x < x1; x++)
+            m[row + x] = (m[row + x] > AA_INK) ? 1 : 0;
+    }
+
+#define AA_AT(px, py) \
+    (((px) < 0 || (px) >= CP_W || (py) < 0 || (py) >= CP_H) \
+        ? 0 : m[(size_t)(py) * CP_W + (px)])
+
+    for (pass = 0; pass < (level >= 3 ? 2 : 1); pass++) {
+        int want = (pass == 0) ? 1 : 2;        /* neighbours we look for */
+        int mark = pass + 2;                   /* what we write into the mask */
+        int cov = (pass == 0) ? AA_EDGE_COV : AA_OUTER_COV;
+
+        for (y = y0 - 1; y <= y1; y++) {
+            for (x = x0 - 1; x <= x1; x++) {
+                int n, s, w, e, hit;
+
+                if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+                    continue;
+                if (m[(size_t)y * CP_W + x] != 0)
+                    continue;
+                n = AA_AT(x, y - 1) == want;
+                s = AA_AT(x, y + 1) == want;
+                w = AA_AT(x - 1, y) == want;
+                e = AA_AT(x + 1, y) == want;
+
+                if (pass == 0 && level == 1) {
+                    /* only the notches: two perpendicular painted neighbours
+                     * with an empty corner between them */
+                    hit = (n && w && !AA_AT(x - 1, y - 1)) ||
+                          (n && e && !AA_AT(x + 1, y - 1)) ||
+                          (s && w && !AA_AT(x - 1, y + 1)) ||
+                          (s && e && !AA_AT(x + 1, y + 1));
+                } else {
+                    hit = n || s || w || e;
+                }
+                if (!hit)
+                    continue;
+                m[(size_t)y * CP_W + x] = (uint8_t)mark;
+                if (erase) {
+                    canvas_erase_cov(&a->cv, layer, x, y, cov);
+                } else {
+                    cp_layer *L = &a->cv.l[layer];
+                    size_t i = (size_t)y * CP_W + x;
+                    uint16_t oc;
+                    uint8_t oa;
+                    canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
+                    L->col[i] = oc;
+                    L->a[i] = oa;
+                }
+            }
+        }
+    }
+#undef AA_AT
+}
+
+/* paint the coverage mask into the layer (used by the shape tool, whose
+ * outline is rasterised into the mask first) */
+static void cov_flush(cp_app *a, int layer, uint16_t color, int erase,
+                      int x0, int y0, int x1, int y1)
+{
+    int x, y;
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > CP_W) x1 = CP_W;
+    if (y1 > CP_H) y1 = CP_H;
+    for (y = y0; y < y1; y++) {
+        size_t row = (size_t)y * CP_W;
+        for (x = x0; x < x1; x++) {
+            int c = a->cov[row + x];
+            if (!c)
+                continue;
+            if (erase) {
+                canvas_erase_cov(&a->cv, layer, x, y, c);
+            } else {
+                uint16_t oc;
+                uint8_t oa;
+                cp_layer *L = &a->cv.l[layer];
+                canvas_over(color, c, L->col[row + x], L->a[row + x], &oc, &oa);
+                L->col[row + x] = oc;
+                L->a[row + x] = oa;
+            }
+        }
+    }
+}
+
 static void stroke_put(cp_app *a, int cx, int cy)
 {
     int s = a->size;
@@ -829,6 +985,8 @@ static void stroke_put(cp_app *a, int cx, int cy)
     cp_layer *L = &a->cv.l[layer];
     const cp_layer *P = a->undo.pre_valid ? &a->undo.pre : &a->cv.l[layer];
 
+    if (s < 1)
+        s = 1;
     for (dy = 0; dy < s; dy++) {
         int y = cy - half + dy;
         if (y < 0 || y >= CP_H)
@@ -843,6 +1001,7 @@ static void stroke_put(cp_app *a, int cx, int cy)
             i = (size_t)y * CP_W + x;
             if (erase) {
                 canvas_erase(&a->cv, layer, x, y);   /* paper on the sheet */
+                a->cov[i] = 255;
                 continue;
             }
             old = a->cov[i];
@@ -864,8 +1023,8 @@ static void stroke_put(cp_app *a, int cx, int cy)
             }
         }
     }
-    undo_touch(&a->undo, cx - half, cy - half, cx - half + s, cy - half + s);
-    app_mark_canvas(a, cx - half, cy - half, cx - half + s, cy - half + s);
+    undo_touch(&a->undo, cx - half, cy - half, cx + s - half, cy + s - half);
+    app_mark_canvas(a, cx - half, cy - half, cx + s - half, cy + s - half);
 }
 
 /* Bresenham walk between two canvas points honouring the stroke spacing.
@@ -971,6 +1130,19 @@ void app_pump(cp_app *a, int budget)
         int before = a->undo.n;
         if (a->have_mid)
             stroke_seg(a, a->mid_x, a->mid_y, a->lb_x, a->lb_y);
+        if (a->aa > 0) {
+            /* soften the outline after the stroke is complete: the pass needs
+             * the whole coverage mask, not one dab at a time */
+            int x0 = a->undo.pre_x0, y0 = a->undo.pre_y0;
+            int x1 = a->undo.pre_x1, y1 = a->undo.pre_y1;
+            int layer = a->cv.active;
+            uint16_t color = cur_col(a)->col;
+            int erase = (a->tool == TOOL_ERASER) || cur_transparent(a);
+
+            aa_apply(a, layer, color, erase, x0, y0, x1, y1);
+            undo_touch(&a->undo, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+            app_mark_canvas(a, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+        }
         undo_commit(&a->undo, &a->cv);
         a->stroke_ended = 0;
         a->drawing = 0;

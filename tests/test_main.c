@@ -114,6 +114,18 @@ static int va(cp_app *a, int layer, int x, int y)
     return canvas_alpha_at(&a->cv, layer, x, y);
 }
 
+/* how many pixels of the overlay layer carry exactly `alpha` (anti alias pass) */
+static int half_pixels(cp_app *a, int alpha)
+{
+    int x, y, n = 0;
+
+    for (y = 0; y < CP_H; y++)
+        for (x = 0; x < CP_W; x++)
+            if (canvas_alpha_at(&a->cv, 1, x, y) == alpha)
+                n++;
+    return n;
+}
+
 static void dismiss(cp_app *a)
 {
     if (a->toast_on) {
@@ -618,9 +630,9 @@ int main(void)
         CHECK(app.screen == SCREEN_BRUSH, "brush: screen opened");
         tap(&app, 8 + 5 * 303 / 15, 72);
         CHECK(app.size >= 5 && app.size <= 7, "brush: size by tap");
-        tap(&app, 8 + 40 * 303 / 100, 233);
+        tap(&app, 8 + 40 * 303 / 100, 193);
         CHECK(app.opacity >= 37 && app.opacity <= 43, "brush: opacity");
-        tap(&app, 8 + 30 * 303 / 100, 313);
+        tap(&app, 8 + 30 * 303 / 100, 255);
         CHECK(app.flow >= 27 && app.flow <= 33, "brush: flow");
         shot(&app, "07_brush.bmp");
         key(&app, K_EXE);
@@ -929,7 +941,7 @@ int main(void)
               canvas_alpha_at(&app.cv, 1, 40, 100) == 255,
               "switch: and layer 2 got what layer 1 held");
         CHECK(canvas_get(&app.cv, 0, 40, 100) == BG_COLOR &&
-              canvas_alpha_at(&app.cv, 0, 40, 100) == 255,
+              canvas_alpha_at(&app.cv, 1, 40, 100) == 255,
               "switch: the sheet stays at the bottom, it does not move up");
         CHECK(canvas_alpha_at(&app.cv, 1, 70, 150) == 0,
               "switch: the old sheet leaves no overlay behind");
@@ -1268,7 +1280,13 @@ int main(void)
         app_render_only(&app);
         CHECK(ui_shape_hit(80, 100) == SHAPE_LINE, "shape: LINE button");
         CHECK(ui_shape_hit(230, 100) == SHAPE_SQUARE, "shape: SQUARE button");
-        CHECK(ui_shape_hit(80, 244) == SHAPE_ELLIPSE, "shape: ELLIPSE button");
+        CHECK(ui_shape_hit(80, 190) == SHAPE_ELLIPSE, "shape: ELLIPSE button");
+        CHECK(ui_shape_hit(230, 190) == SHAPE_DITHER_SIMPLE,
+              "shape: SIMPLE dither button");
+        CHECK(ui_shape_hit(80, 260) == SHAPE_DITHER_PATTERN,
+              "shape: PATTERN dither button");
+        CHECK(ui_shape_hit(230, 260) == SHAPE_DITHER_ADVANCED,
+              "shape: ADVANCED dither button, no more than three");
         CHECK(ui_shape_hit(160, 484) == SHAPE_HIT_CLOSE, "shape: close button");
         shot(&app, "10_shape.bmp");
 
@@ -1340,6 +1358,91 @@ int main(void)
         key(&app, K_1);
         CHECK(app.shape == SHAPE_NONE, "shape: a tool button leaves shape mode");
         app.pal.cur = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
+    }
+
+    /* 27 - the dither fill: a band between two colour fields */
+    {
+        int m, y, x, top_a, bot_b, extra;
+
+        for (m = 0; m < 3; m++) {
+            /* blue above the band (y < 120), orange below it (y >= 140) */
+            canvas_clear(&app.cv, 0, 0x001F);
+            canvas_blank(&app.cv, 1);
+            app.cv.active = 0;
+            app.vis[0] = app.vis[1] = 1;
+            app.zoom = 2;
+            app.pan_x = app.pan_y = 0;
+            app.maps_dirty = 1;
+            app.sel_state = SEL_NONE;
+            for (y = 140; y < CP_H; y++)
+                for (x = 0; x < CP_W; x++)
+                    canvas_set(&app.cv, 0, x, y, 0xFC00);
+
+            app.shape = SHAPE_DITHER_SIMPLE + m;
+            app.sp_n = 0;
+            app.undo.n = 0;
+            tap(&app, 20, 240);      /* canvas (10,120): length start */
+            tap(&app, 300, 240);     /* canvas (150,120): length end  */
+            tap(&app, 300, 280);     /* canvas (150,140): the width   */
+            CHECK(app.sp_n == 0 && app.undo.n == 1,
+                  "dither: three taps make one undoable band");
+
+            top_a = bot_b = extra = 0;
+            for (x = 12; x < 148; x++) {
+                if (px(&app, x, 121) == 0x001F)
+                    top_a++;
+                if (px(&app, x, 139) == 0xFC00)
+                    bot_b++;
+                if (px(&app, x, 130) != 0x001F && px(&app, x, 130) != 0xFC00)
+                    extra++;
+            }
+            CHECK(top_a > 90, "dither: the near side is still blue");
+            CHECK(bot_b > 90, "dither: the far side is still orange");
+            if (m == 2)
+                CHECK(extra > 20, "dither: the advanced band uses a third colour");
+            else
+                CHECK(extra == 0, "dither: the simple and pattern bands use two colours");
+            key(&app, K_Z);
+        }
+
+        /* every strip blends its own pair, so a band can run across several
+         * colours: blue/green above, orange/red below */
+        canvas_clear(&app.cv, 0, 0x001F);              /* blue  */
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        for (y = 0; y < 120; y++)
+            for (x = 80; x < CP_W; x++)
+                canvas_set(&app.cv, 0, x, y, 0x07C0);  /* green on the right  */
+        for (y = 140; y < CP_H; y++)
+            for (x = 0; x < 80; x++)
+                canvas_set(&app.cv, 0, x, y, 0xFC00);  /* orange on the left  */
+        for (y = 140; y < CP_H; y++)
+            for (x = 80; x < CP_W; x++)
+                canvas_set(&app.cv, 0, x, y, 0xF800);  /* red on the right    */
+
+        app.shape = SHAPE_DITHER_PATTERN;
+        app.sp_n = 0;
+        tap(&app, 20, 240);
+        tap(&app, 300, 240);
+        tap(&app, 300, 280);
+        {
+            int left_blue = 0, right_green = 0;
+            for (x = 12; x < 78; x++)
+                if (px(&app, x, 121) == 0x001F)
+                    left_blue++;
+            for (x = 82; x < 148; x++)
+                if (px(&app, x, 121) == 0x07C0)
+                    right_green++;
+            CHECK(left_blue > 40 && right_green > 40,
+                  "dither: each strip takes its own pair of colours");
+        }
+        key(&app, K_Z);
+
+        app.shape = SHAPE_NONE;
         app.undo.n = 0;
         app.undo.nr = 0;
         app_invalidate_all(&app);
@@ -1438,6 +1541,83 @@ int main(void)
             }
         CHECK(outside == 0, "swatch: the checkerboard does not spill out");
         app_invalidate_all(&app);
+    }
+
+    /* 31 - the battery curve is Casio's own four levels */
+    {
+        CHECK(app_battery_percent(300) == 0, "battery: below the floor is 0 %");
+        CHECK(app_battery_percent(347) == 0, "battery: 3.47 V is 0 %");
+        CHECK(app_battery_percent(383) == 33, "battery: 3.83 V is 33 %");
+        CHECK(app_battery_percent(429) == 67, "battery: 4.29 V is 67 %");
+        CHECK(app_battery_percent(430) == 67, "battery: 4.30 V is 67 % too");
+        CHECK(app_battery_percent(475) == 100, "battery: 4.75 V is 100 %");
+        CHECK(app_battery_percent(574) == 100, "battery: a fresh pack is 100 %");
+        {
+            int p = app_battery_percent(400);
+            CHECK(p > 40 && p < 52, "battery: 4.00 V lands around 45 %");
+        }
+    }
+
+    /* 32 - EDGE: selective anti aliasing */
+    {
+        int jaggie, ring2;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 1;               /* overlay layer: its alpha is visible */
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.shape = SHAPE_NONE;
+        app.tool = TOOL_PENCIL;
+        app.pal.cur = 0;
+        app.size = 1;
+        app.opacity = 100;
+        app.flow = 100;
+        app.spacing = 1;
+
+        /* a diagonal line is where anti aliasing matters */
+        app.aa = 0;
+        stroke(&app, 40, 120, 120, 200);     /* canvas (20,60)..(60,100) */
+        CHECK(half_pixels(&app, 128) == 0 && half_pixels(&app, 64) == 0,
+              "edge 0: a hard staircase, no in between pixels");
+        CHECK(canvas_alpha_at(&app.cv, 1, 20, 60) == 255, "edge 0: solid line");
+
+        canvas_blank(&app.cv, 1);
+        app.aa = 1;
+        stroke(&app, 40, 120, 120, 200);
+        jaggie = half_pixels(&app, 128);
+        CHECK(jaggie > 0, "edge 1: the jaggies get a half pixel");
+        CHECK(half_pixels(&app, 64) == 0, "edge 1: only one layer");
+
+        canvas_blank(&app.cv, 1);
+        app.aa = 2;
+        stroke(&app, 40, 120, 120, 200);
+        ring2 = half_pixels(&app, 128);
+        CHECK(ring2 > jaggie, "edge 2: one layer, but around the whole edge");
+        CHECK(half_pixels(&app, 64) == 0, "edge 2: still one layer");
+
+        canvas_blank(&app.cv, 1);
+        app.aa = 3;
+        stroke(&app, 40, 120, 120, 200);
+        CHECK(half_pixels(&app, 64) > 0, "edge 3: a second, fainter ring");
+        CHECK(half_pixels(&app, 128) == ring2, "edge 3: the inner ring is unchanged");
+        {
+            int x, y, found = 0;
+            for (y = 55; y < 105 && !found; y++)
+                for (x = 15; x < 65 && !found; x++)
+                    if (canvas_alpha_at(&app.cv, 1, x, y) == 128) {
+                        uint16_t c = canvas_composite(&app.cv, app.vis, x, y);
+                        int r = (c >> 11) & 0x1F;
+                        CHECK(r > 0 && r < 31,
+                              "edge 3: half pixels blend into the paper");
+                        found = 1;
+                    }
+            CHECK(found, "edge 3: there is at least one half pixel");
+        }
+        app.aa = 0;
     }
 
     app_dispose(&app);

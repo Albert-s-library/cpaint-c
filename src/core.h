@@ -134,3 +134,11 @@ void tool_stamp(cp_canvas *c, int layer, uint16_t color, int erase,
 void tool_line(cp_canvas *c, int layer, uint16_t color, int erase,
                int x0, int y0, int x1, int y1, int size);
 void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y);
+
+/* erase one pixel with `cov` of strength (255 = punch a hole / repaint paper) */
+void canvas_erase_cov(cp_canvas *c, int layer, int x, int y, int cov);
+
+/* While a coverage sink is set, the dabs write their coverage into it instead
+ * of touching the canvas.  The shape tool draws its outline through the same
+ * mask the stroke engine uses, so both share one anti alias pass. */
+void tool_cov_sink(uint8_t *cov);

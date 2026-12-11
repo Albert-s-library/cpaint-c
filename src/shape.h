@@ -15,6 +15,9 @@ enum {
     SHAPE_CIRCLE,
     SHAPE_RECT,
     SHAPE_ELLIPSE,
+    SHAPE_DITHER_SIMPLE,        /* 2x2 pattern, two colours                */
+    SHAPE_DITHER_PATTERN,       /* 4x4 Bayer, two colours                  */
+    SHAPE_DITHER_ADVANCED,      /* 4x4 Bayer, three colours (light + dark) */
     SHAPE_COUNT
 };
 
@@ -25,6 +28,8 @@ int  shape_points(int shape);
 void shape_bbox(int shape, const int *xs, const int *ys, int n, int pad,
                 int *x0, int *y0, int *x1, int *y1);
 
-/* draw the outline into `layer` with the current brush width */
-void shape_draw(int shape, cp_canvas *c, int layer, uint16_t color, int erase,
-                const int *xs, const int *ys, int n, int size);
+/* Draw into `layer`.  `vis` is the layer visibility mask, needed by the dither
+ * shapes: they read the two colours from the canvas itself. */
+void shape_draw(int shape, cp_canvas *c, int layer, const int *vis,
+                uint16_t color, int erase, const int *xs, const int *ys,
+                int n, int size);

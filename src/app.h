@@ -10,7 +10,7 @@ enum { SCREEN_MAIN = 0, SCREEN_MENU, SCREEN_COLOR, SCREEN_BRUSH, SCREEN_FILE,
        SCREEN_SHAPE };
 enum { FILE_SAVE = 0, FILE_LOAD, FILE_BMP };
 
-enum { BR_SIZE = 0, BR_SPACING, BR_OPACITY, BR_FLOW, BR_COUNT };
+enum { BR_SIZE = 0, BR_SPACING, BR_OPACITY, BR_FLOW, BR_EDGE, BR_COUNT };
 
 /* selection states */
 enum { SEL_NONE = 0, SEL_BAND, SEL_READY, SEL_FLOAT };
@@ -53,6 +53,7 @@ typedef struct {
     int vis[CP_LAYERS];
 
     int size, spacing, opacity, flow;
+    int aa;                 /* 0..3 soft edge rings around every dab */
     int spacing_acc;        /* px walked since the last dab (spacing) */
 
     /* shape tool: the outline that is being placed, and the taps so far */
@@ -138,6 +139,9 @@ void app_sel_bar(cp_app *a, int action);
 void app_sel_move_to(cp_app *a, int nx, int ny);
 void app_menu_action(cp_app *a, int action);
 void app_tool_select(cp_app *a, int tool);
+
+/* battery: Casio's four levels as a percentage (see cp.h for the curve) */
+int  app_battery_percent(int cv);
 
 int  app_save_config(cp_app *a);
 int  app_load_config(cp_app *a);
