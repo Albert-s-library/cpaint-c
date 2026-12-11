@@ -12,7 +12,9 @@
 #define VIEW_H (SCREEN_H - BAR_H)
 
 #define CP_LAYERS 2
-#define CP_SLOTS 16         /* bottom colour slots */
+#define CP_SLOTS 16         /* cells in the colour bar at the bottom */
+#define CP_SHAPE_CELL 15    /* the last cell is the shape button, not a colour */
+#define CP_COLOR_SLOTS 15   /* colour cells 0..14 */
 #define PAL_FIXED 2         /* slot 0 = black, 1 = white, the rest are yours */
 #define UNDO_MAX_STEPS 8
 

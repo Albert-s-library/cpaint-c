@@ -4,8 +4,10 @@
 #include "cp.h"
 #include "core.h"
 #include "plat.h"
+#include "shape.h"
 
-enum { SCREEN_MAIN = 0, SCREEN_MENU, SCREEN_COLOR, SCREEN_BRUSH, SCREEN_FILE };
+enum { SCREEN_MAIN = 0, SCREEN_MENU, SCREEN_COLOR, SCREEN_BRUSH, SCREEN_FILE,
+       SCREEN_SHAPE };
 enum { FILE_SAVE = 0, FILE_LOAD, FILE_BMP };
 
 enum { BR_SIZE = 0, BR_SPACING, BR_OPACITY, BR_FLOW, BR_COUNT };
@@ -52,6 +54,11 @@ typedef struct {
 
     int size, spacing, opacity, flow;
 
+    /* shape tool: the outline that is being placed, and the taps so far */
+    int shape;              /* SHAPE_* or SHAPE_NONE */
+    int sp_x[3], sp_y[3];
+    int sp_n;
+
     cp_cedit ce;
     int ce_drag;
 
@@ -83,6 +90,7 @@ typedef struct {
     int traj_n;
     int stroke_ended;
     int rep_key, rep_ticks;
+    int undo_key;           /* undo key held down, -1 when released */
 
     int dirty;
     int full_dirty;
@@ -122,6 +130,8 @@ void app_color_apply(cp_app *a);
 void app_brush_open(cp_app *a);
 void app_file_open(cp_app *a, int mode);
 void app_file_apply(cp_app *a);
+void app_shape_open(cp_app *a);            /* the shape picker page        */
+void app_shape_select(cp_app *a, int shape);
 
 void app_sel_bar(cp_app *a, int action);
 void app_sel_move_to(cp_app *a, int nx, int ny);

@@ -16,6 +16,9 @@ enum { CH_NONE = 0, CH_HUE, CH_SAT, CH_VAL, CH_MODE, CH_OK, CH_CANCEL };
 /* file dialog hit kinds */
 enum { FH_NONE = 0, FH_CHAR, FH_DEL, FH_OK, FH_CANCEL, FH_CAPS };
 
+/* shape picker hit kinds: the SHAPE_* values, plus its own close button */
+#define SHAPE_HIT_CLOSE 100
+
 /* full screen menu hit kinds */
 enum {
     MI_NONE = 0, MI_SWAP, MI_CLOSE, MI_L1, MI_L2, MI_EYE1, MI_EYE2,
@@ -29,25 +32,30 @@ enum { SB_NONE = 0, SB_MOVE, SB_COPY, SB_CUT, SB_DEL, SB_PASTE, SB_DONE };
 /* prepared colour swatches on the colour screen (the last one is transparent) */
 #define CP_PREP_COUNT 16
 
-/* geometry shared with app.c */
+/* geometry shared with app.c and the tests */
 #define CS_BAR_X 24
 #define CS_BAR_W 288
 #define UI_BOX_W 150
 #define UI_BOX_H 36
+#define UI_ROW2_Y 503            /* colour bar: the swatch strip below the tools */
+#define UI_SW_W 20
+#define UI_SW_H 22
 
 void ui_render(cp_app *a);
 void ui_render_rect(cp_app *a, int x0, int y0, int x1, int y1);
 
 /* hit testing */
 int  ui_bar_button(int x, int y);     /* BTN_* or -1 */
-int  ui_bar_swatch(int x, int y);     /* 0..15 or -1 */
+int  ui_bar_swatch(int x, int y);     /* 0..CP_COLOR_SLOTS-1 or -1 */
+int  ui_bar_shape(int x, int y);      /* 1 on the shape button cell */
 int  ui_color_hit(int x, int y);      /* CH_* */
-int  ui_color_slot(int x, int y);     /* 0..15 or -1 */
+int  ui_color_slot(int x, int y);     /* 0..CP_COLOR_SLOTS-1 or -1 */
 int  ui_color_prep_at(int x, int y);  /* 0..CP_PREP_COUNT-1 or -1 */
 void ui_color_prep_get(int i, cp_color *out);
 int  ui_brush_hit(int x, int y);      /* 0..3 slider, CH_OK / CH_CANCEL, -1 */
 int  ui_brush_value(int slider, int x);
 int  ui_file_hit(const cp_app *a, int x, int y, int *ch);
+int  ui_shape_hit(int x, int y);      /* SHAPE_* or SHAPE_HIT_CLOSE, -1 */
 int  ui_menu_hit(const cp_app *a, int x, int y);   /* MI_* */
 int  ui_sel_hit(int x, int y);                     /* SB_* */
 int  ui_box_hit(const cp_app *a, int x, int y);    /* the MENU box on the canvas */

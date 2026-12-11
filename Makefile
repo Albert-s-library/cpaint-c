@@ -10,7 +10,7 @@ HOST_CC ?= gcc
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra
 INC      = -Isrc -Iplatform -Iplatform/host
 
-CORE_SRC = src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c
+CORE_SRC = src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c src/shape.c
 HOST_SRC = $(CORE_SRC) platform/host/plat_host.c tests/test_main.c
 HH3_SRC  = $(CORE_SRC) platform/hh3/plat_hh3.c platform/hh3/main.c
 WIN_SRC  = $(CORE_SRC) platform/win32/plat_win32.c platform/win32/main_win.c

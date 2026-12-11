@@ -250,6 +250,9 @@ int app_init(cp_app *a)
     a->br_drag = -1;
     a->box_side = 0;
     a->rep_key = -1;
+    a->undo_key = -1;
+    a->shape = SHAPE_NONE;
+    a->sp_n = 0;
     a->bat_cv = -1;                /* sampled the first time the menu opens */
 
     app_load_config(a);            /* colours only, nothing else          */
@@ -600,7 +603,6 @@ static void fname_add(cp_app *a, int ch)
 void app_file_apply(cp_app *a)
 {
     int ok = -1;
-    const char *verb;
 
     if (a->fname[0] == 0) {
         app_mark_full(a);
@@ -632,11 +634,11 @@ void app_file_apply(cp_app *a)
     a->screen = SCREEN_MAIN;
     app_invalidate_all(a);             /* the whole picture may have changed */
     if (ok == 0) {
-        char msg[40];
-        verb = (a->file_mode == FILE_LOAD) ? "LOADED"
-             : (a->file_mode == FILE_BMP ? "BMP SAVED" : "SAVED");
-        cp_fmt(msg, sizeof(msg), "%s %.16s", verb, a->fname);
-        app_toast(a, msg);
+        /* the progress box did its job: it closes itself immediately, no tap
+         * and no "saved" reminder in the way of the next stroke */
+        a->toast_on = 0;
+        a->toast_ticks = 0;
+        a->toast[0] = 0;
     } else {
         const char *why = "FILE FAIL";
         if (a->file_mode == FILE_LOAD && has_bmp_suffix(a->fname)) {
@@ -647,7 +649,7 @@ void app_file_apply(cp_app *a)
             else if (ok == BMP_EOPEN)
                 why = "BMP OPEN";
         }
-        app_toast(a, why);
+        app_toast(a, why);             /* an error stays a moment (or a tap) */
     }
     app_render(a);                     /* show the loaded picture right away */
     app_mark_full(a);
@@ -703,18 +705,113 @@ static void file_screen_event(cp_app *a, const cp_event *ev)
     }
 }
 
+/* -------------------------------------------------------------- shapes */
+
+void app_shape_open(cp_app *a)
+{
+    a->screen = SCREEN_SHAPE;
+    a->sp_n = 0;
+    app_mark_full(a);
+}
+
+void app_shape_select(cp_app *a, int shape)
+{
+    if (shape < SHAPE_NONE || shape >= SHAPE_COUNT)
+        return;
+    a->shape = shape;
+    a->sp_n = 0;
+    a->screen = SCREEN_MAIN;
+    app_mark_full(a);
+}
+
+static void shape_screen_event(cp_app *a, const cp_event *ev)
+{
+    if (ev->type == EV_KEY) {
+        if (ev->dir != KEYDIR_DOWN)
+            return;
+        switch (ev->key) {
+        case K_EXE:
+        case K_BACK:
+        case K_CLEAR:
+        case K_0:
+            a->screen = SCREEN_MAIN;
+            app_mark_full(a);
+            return;
+        default:
+            return;
+        }
+    }
+    if (ev->dir != KEYDIR_DOWN)
+        return;
+    {
+        int hit = ui_shape_hit(ev->x, ev->y);
+
+        if (hit == SHAPE_HIT_CLOSE)
+            app_shape_select(a, SHAPE_NONE);
+        else if (hit >= SHAPE_LINE && hit < SHAPE_COUNT)
+            app_shape_select(a, hit);
+    }
+}
+
+/* one tap of the shape tool: the last tap draws the outline */
+static void shape_tap(cp_app *a, int cx, int cy)
+{
+    int need = shape_points(a->shape);
+    int xs[3], ys[3], i;
+    int x0, y0, x1, y1;
+    const cp_color *c = cur_col(a);
+    int erase = (a->tool == TOOL_ERASER) || cur_transparent(a);
+
+    if (!a->vis[a->cv.active])
+        return;                        /* a hidden layer is never written to */
+    if (a->sp_n >= need)
+        a->sp_n = 0;
+    a->sp_x[a->sp_n] = clamp_int(cx, 0, CP_W - 1);
+    a->sp_y[a->sp_n] = clamp_int(cy, 0, CP_H - 1);
+    a->sp_n++;
+    if (a->sp_n < need) {
+        app_mark_full(a);              /* show the taps placed so far */
+        return;
+    }
+    for (i = 0; i < need; i++) {
+        xs[i] = a->sp_x[i];
+        ys[i] = a->sp_y[i];
+    }
+    shape_bbox(a->shape, xs, ys, need, a->size, &x0, &y0, &x1, &y1);
+    undo_push_rect(&a->undo, &a->cv, a->cv.active, x0, y0, x1, y1);
+    shape_draw(a->shape, &a->cv, a->cv.active, c->col, erase, xs, ys, need,
+               a->size);
+    a->sp_n = 0;
+    app_mark_box(a);                   /* the box shows the tap counter */
+    app_invalidate_all(a);
+}
+
 /* ---------------------------------------------------------------- tools */
 
 void app_tool_select(cp_app *a, int tool)
 {
+    int had_sel;
+
     if (tool < 0 || tool >= TOOL_COUNT)
         return;
+    had_sel = a->sel_state != SEL_NONE;
     a->tool = tool;
-    if (tool != TOOL_SELECT) {
-        a->sel_state = SEL_NONE;
-        a->sel_drag = 0;
+    a->shape = SHAPE_NONE;             /* the row 1 tools leave shape mode */
+    a->sp_n = 0;
+    if (tool == TOOL_SELECT || !had_sel) {
+        /* nothing on the canvas changes: only the tool strip is repainted */
+        app_mark_rect(a, 0, VIEW_H, SCREEN_W, SCREEN_H);
+        return;
     }
-    app_mark_rect(a, 0, VIEW_H, SCREEN_W, SCREEN_H);
+    /* Leaving the selection tool: the marquee goes away with it, and a block
+     * that is still floating becomes a normal undo step instead of a pending
+     * one.  This has to repaint the canvas - only marking the tool strip left
+     * the marquee on screen until something else forced a full redraw. */
+    if (a->sel_state == SEL_FLOAT)
+        undo_commit(&a->undo, &a->cv);
+    a->sel_state = SEL_NONE;
+    a->sel_drag = 0;
+    app_mark_full(a);
 }
 
 /* ------------------------------------------------------------- strokes */
@@ -745,7 +842,7 @@ static void stroke_put(cp_app *a, int cx, int cy)
                 continue;
             i = (size_t)y * CP_W + x;
             if (erase) {
-                L->a[i] = 0;
+                canvas_erase(&a->cv, layer, x, y);   /* paper on the sheet */
                 continue;
             }
             old = a->cov[i];
@@ -1335,12 +1432,20 @@ static void main_key(cp_app *a, int key)
     case K_DOWN:  a->pan_y += 8; clamp_pan(a); a->maps_dirty = 1; break;
 
     case K_Z:
+        /* one press, one step: a repeat event from the same held key is not
+         * a second undo.  A stroke in flight is finished first. */
+        if (a->undo_key == K_Z || a->drawing || app_pending(a))
+            return;
+        a->undo_key = K_Z;
         if (undo_pop(&a->undo, &a->cv, a->vis)) {
             app_invalidate_all(a);
         }
         break;
     case K_CARET:
     case K_REDO:
+        if (a->undo_key == key || a->drawing || app_pending(a))
+            return;
+        a->undo_key = key;
         if (redo_pop(&a->undo, &a->cv, a->vis)) {
             app_invalidate_all(a);
         }
@@ -1379,6 +1484,10 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
                 app_mark_rect(a, 0, VIEW_H, SCREEN_W, SCREEN_H);
                 return;
             }
+            if (ui_bar_shape(sx, sy)) {     /* the last cell: shape picker */
+                app_shape_open(a);
+                return;
+            }
             if (btn < 0)
                 return;
             switch (btn) {
@@ -1410,6 +1519,13 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
     }
 
     ui_screen_to_canvas(a, sx, sy, &cx, &cy);
+
+    /* the shape tool takes over the canvas: every tap is a vertex */
+    if (a->shape != SHAPE_NONE) {
+        if (phase == KEYDIR_DOWN)
+            shape_tap(a, cx, cy);
+        return;
+    }
 
     if (a->tool == TOOL_PAN) {
         if (phase == KEYDIR_DOWN) {
@@ -1602,9 +1718,21 @@ void app_event(cp_app *a, const cp_event *ev)
         file_screen_event(a, ev);
         return;
     }
+    if (a->screen == SCREEN_SHAPE) {
+        shape_screen_event(a, ev);
+        return;
+    }
 
     if (ev->type == EV_KEY) {
         if (ev->dir == KEYDIR_DOWN) {
+            /* A key that is already down must not fire twice: a held or
+             * bouncing z would undo two or three steps at once, which looks
+             * exactly like the app undoing on its own.  The latch is released
+             * by the key-up event, and - on platforms that can answer it - by
+             * Input_IsAnyKeyDown() going false, in case the firmware never
+             * sends the release. */
+            if (a->undo_key >= 0 && plat_key_down_known() && !plat_any_key_down())
+                a->undo_key = -1;
             main_key(a, ev->key);
             if (key_repeatable(ev->key)) {
                 a->rep_key = ev->key;
@@ -1613,6 +1741,8 @@ void app_event(cp_app *a, const cp_event *ev)
         } else if (ev->dir == KEYDIR_UP) {
             if (a->rep_key == ev->key)
                 a->rep_key = -1;
+            if (a->undo_key == ev->key)
+                a->undo_key = -1;
         }
         return;
     }

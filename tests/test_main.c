@@ -367,12 +367,62 @@ int main(void)
     stroke(&app, 40, 40, 40, 40);
     key(&app, K_2);
     stroke(&app, 40, 40, 40, 40);
-    CHECK(va(&app, 0, 20, 20) == 0, "eraser: alpha goes to 0, not white");
+    CHECK(va(&app, 0, 20, 20) == 255 && canvas_get(&app.cv, 0, 20, 20) == BG_COLOR,
+          "eraser: layer 1 is the sheet, erasing gives paper back");
     key(&app, K_1);
     app.opacity = 0;
     stroke(&app, 40, 40, 40, 40);
-    CHECK(va(&app, 0, 20, 20) == 0, "trans: brush opacity 0 erases");
+    CHECK(va(&app, 0, 20, 20) == 255 && canvas_get(&app.cv, 0, 20, 20) == BG_COLOR,
+          "trans: brush opacity 0 washes the sheet back to paper");
     app.opacity = 100;
+
+    /* the eraser keeps making real holes on the overlay layer */
+    app.cv.active = 1;
+    app.size = 8;
+    app.pal.cur = 0;
+    stroke(&app, 40, 60, 40, 60);               /* canvas (20,30) */
+    CHECK(va(&app, 1, 20, 30) == 255, "eraser: layer 2 painted");
+    key(&app, K_2);
+    stroke(&app, 40, 60, 40, 60);
+    CHECK(va(&app, 1, 20, 30) == 0, "eraser: layer 2 gets a real hole");
+    key(&app, K_1);
+    app.cv.active = 0;
+
+    /* 6b - erase, then fill: the sheet must fill in one go (the hole used to
+     * split the paper into two colours and stop the fill) */
+    canvas_clear(&app.cv, 0, BG_COLOR);
+    canvas_blank(&app.cv, 1);
+    app.cv.active = 0;
+    app.pal.slot[2].col = 0xF800;               /* red  */
+    app.pal.slot[2].a = 255;
+    app.pal.slot[3].col = 0x001F;               /* blue */
+    app.pal.slot[3].a = 255;
+    app.pal.cur = 0;
+    app.size = 10;
+    app.opacity = 100;
+    app.flow = 100;
+    key(&app, K_2);
+    stroke(&app, 100, 100, 100, 100);           /* a hole in the middle */
+    stroke(&app, 200, 300, 200, 300);           /* and another one */
+    key(&app, K_1);
+    app.pal.cur = 2;                            /* red */
+    key(&app, K_3);
+    tap(&app, 60, 60);                          /* fill from a clear corner */
+    CHECK(px(&app, 50, 50) == 0xF800, "fill after erase: the far corner is red");
+    CHECK(px(&app, 50, 50) == px(&app, 100, 150),
+          "fill after erase: the erased spots fill too");
+    CHECK(px(&app, 159, 239) == 0xF800, "fill after erase: the whole sheet");
+
+    /* an old document can still hold a transparent hole on the sheet: the
+     * fill tool treats it as paper instead of stopping at it */
+    canvas_clear(&app.cv, 0, BG_COLOR);
+    canvas_blank(&app.cv, 1);
+    app.cv.l[0].a[(size_t)120 * CP_W + 120] = 0;      /* a legacy hole */
+    app.pal.cur = 3;                                  /* blue */
+    key(&app, K_3);
+    tap(&app, 60, 60);
+    CHECK(px(&app, 120, 120) == 0x001F, "fill: a legacy hole does not stop it");
+    key(&app, K_1);
 
     /* 7 - flood fill */
     canvas_clear(&app.cv, 0, BG_COLOR);
@@ -540,7 +590,7 @@ int main(void)
         CHECK(app.pal.slot[2].a == 0, "color: transparent stored into slot 2");
         CHECK(app.pal.cur == 2, "color: stored slot is selected");
 
-        /* painting with it erases */
+        /* painting with it washes the sheet back to paper */
         app.pal.cur = 0;
         app.size = 8;
         canvas_clear(&app.cv, 0, BG_COLOR);
@@ -548,7 +598,16 @@ int main(void)
         CHECK(va(&app, 0, 40, 40) == 255, "color: painted first");
         app.pal.cur = 2;
         stroke(&app, 80, 80, 80, 80);
-        CHECK(va(&app, 0, 40, 40) == 0, "color: transparent slot erases");
+        CHECK(va(&app, 0, 40, 40) == 255 && canvas_get(&app.cv, 0, 40, 40) == BG_COLOR,
+              "color: the transparent slot washes the sheet white");
+        /* ...and it still makes a hole on the overlay layer */
+        app.cv.active = 1;
+        app.pal.cur = 0;
+        stroke(&app, 80, 80, 80, 80);
+        app.pal.cur = 2;
+        stroke(&app, 80, 80, 80, 80);
+        CHECK(va(&app, 1, 40, 40) == 0, "color: transparent slot erases layer 2");
+        app.cv.active = 0;
         app.pal.cur = 0;
         app.opacity = 100;
     }
@@ -609,7 +668,7 @@ int main(void)
         CHECK(strcmp(app.fname, "qAabc.cpc") == 0, "file: physical typing appends");
         key(&app, K_EXE);
         CHECK(app.screen == SCREEN_MAIN, "file: OK closes");
-        CHECK(app.toast_on == 1, "file: saved toast");
+        CHECK(app.toast_on == 0, "file: the SAVING box closes itself on success");
         dismiss(&app);
         {
             plat_file *pf = plat_open("qAabc.cpc");
@@ -1029,6 +1088,37 @@ int main(void)
             CHECK(!saw_full, "present: committing a stroke is not a full redraw");
         }
         key(&app, K_Z);
+
+        /* the widest values a stroke can produce still have to fit inside the
+         * frame: a spilled digit would sit on the drawing forever */
+        canvas_clear(&app.cv, 0, 0x0000);     /* black paper: spill is visible */
+        canvas_blank(&app.cv, 1);
+        app.vis[0] = app.vis[1] = 1;
+        app.cv.active = 0;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.size = 16;
+        app.opacity = 100;
+        app.undo.n = 8;
+        app.undo.nr = 8;
+        app_invalidate_all(&app);
+        app_render_only(&app);
+        ui_box_rect(&app, &x0, &y0, &x1, &y1);
+        {
+            int spill = 0;
+            int x, y;
+            for (y = 0; y < y1 + 2; y++)
+                for (x = x1; x < SCREEN_W; x++)
+                    if (plat_fb()[(size_t)y * SCREEN_W + x] != 0x0000)
+                        spill++;
+            CHECK(spill == 0, "box: the widest values stay inside the frame");
+        }
+        app.size = 4;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        app_invalidate_all(&app);
     }
 
     /* 22 - the menu shows the battery, sampled every time it opens */
@@ -1072,6 +1162,187 @@ int main(void)
         key(&app, K_EXE);
         CHECK(app.screen == SCREEN_MAIN, "menu: EXE closes it again");
         host_set_battery_cv(555);
+    }
+
+    /* 23 - the colour memory keeps whatever the user put in the third cell */
+    {
+        app.pal.slot[2].col = 0x07E0;            /* green */
+        app.pal.slot[2].a = 255;
+        CHECK(app_save_config(&app) == 0, "config: saved with a custom slot 2");
+        app.pal.slot[2].col = 0x1234;            /* pretend a fresh start */
+        app.pal.slot[2].a = 0;
+        CHECK(app_load_config(&app) == 0, "config: loaded again");
+        CHECK(app.pal.slot[2].col == 0x07E0 && app.pal.slot[2].a == 255,
+              "config: the third colour is not overwritten by 'transparent'");
+    }
+
+    /* 24 - the marquee leaves with the selection tool */
+    {
+        int x, y, left = 0;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.box_side = 0;
+        app.sel_state = SEL_NONE;
+        app.size = 8;
+        app.pal.cur = 0;
+        app_invalidate_all(&app);
+        app_tool_select(&app, TOOL_SELECT);
+        stroke(&app, 220, 200, 280, 260);        /* canvas (110,100)-(140,130) */
+        CHECK(app.sel_state == SEL_READY, "marquee: band placed");
+        app_render(&app);
+        for (y = 40; y < VIEW_H; y++)
+            for (x = 160; x < SCREEN_W; x++)
+                if (plat_fb()[y * SCREEN_W + x] != BG_COLOR)
+                    left++;
+        CHECK(left > 0, "marquee: the frame is on screen");
+        app_tool_select(&app, TOOL_PENCIL);
+        app_render(&app);
+        left = 0;
+        for (y = 40; y < VIEW_H; y++)
+            for (x = 160; x < SCREEN_W; x++)
+                if (plat_fb()[y * SCREEN_W + x] != BG_COLOR)
+                    left++;
+        CHECK(left == 0, "marquee: switching tools repaints it away");
+        CHECK(app.sel_state == SEL_NONE, "marquee: the selection is dropped");
+    }
+
+    /* 25 - one press of the undo key is one undo step */
+    {
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.sel_state = SEL_NONE;
+        app.tool = TOOL_PENCIL;
+        app.size = 4;
+        app.pal.cur = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app.undo_key = -1;
+        stroke(&app, 80, 200, 80, 200);
+        stroke(&app, 120, 200, 120, 200);
+        CHECK(app.undo.n == 2, "undo key: two steps to play with");
+
+        key(&app, K_Z);                          /* press */
+        CHECK(app.undo.n == 1, "undo key: one press undoes one step");
+        key(&app, K_Z);                          /* the same press again */
+        CHECK(app.undo.n == 1, "undo key: a repeated press event is ignored");
+        key_up(&app, K_Z);                       /* release */
+        key(&app, K_Z);                          /* a real new press */
+        CHECK(app.undo.n == 0, "undo key: the next press works again");
+        key_up(&app, K_Z);
+    }
+
+    /* 26 - the shape tool: pick from the bar, tap the vertices, get the outline */
+    {
+        int i;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.tool = TOOL_PENCIL;
+        app.size = 1;
+        app.pal.slot[0].col = 0x0000;
+        app.pal.slot[0].a = 255;
+        app.pal.cur = 0;                         /* black */
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app.shape = SHAPE_NONE;
+        app.screen = SCREEN_MAIN;
+
+        CHECK(ui_bar_swatch(UI_SW_W * 15 + 4, 510) < 0,
+              "shape: the last bar cell is not a colour any more");
+        CHECK(ui_bar_shape(UI_SW_W * 15 + 4, 510) == 1, "shape: the cell is a button");
+        tap(&app, UI_SW_W * 15 + 4, 510);           /* the shape button */
+        CHECK(app.screen == SCREEN_SHAPE, "shape: the picker opens");
+        app_render_only(&app);
+        CHECK(ui_shape_hit(80, 100) == SHAPE_LINE, "shape: LINE button");
+        CHECK(ui_shape_hit(230, 100) == SHAPE_SQUARE, "shape: SQUARE button");
+        CHECK(ui_shape_hit(80, 244) == SHAPE_ELLIPSE, "shape: ELLIPSE button");
+        CHECK(ui_shape_hit(160, 484) == SHAPE_HIT_CLOSE, "shape: close button");
+        shot(&app, "10_shape.bmp");
+
+        tap(&app, 80, 100);                      /* LINE */
+        CHECK(app.screen == SCREEN_MAIN && app.shape == SHAPE_LINE,
+              "shape: LINE is armed and we are back on the canvas");
+        tap(&app, 60, 200);                      /* canvas (30,100) */
+        CHECK(app.sp_n == 1 && app.undo.n == 0, "shape: the first tap only marks");
+        app_render_only(&app);
+        tap(&app, 260, 200);                     /* canvas (130,100) */
+        CHECK(app.sp_n == 0, "shape: the second tap draws");
+        CHECK(app.undo.n == 1, "shape: one undo step per shape");
+        CHECK(px(&app, 30, 100) == 0x0000 && px(&app, 80, 100) == 0x0000 &&
+              px(&app, 130, 100) == 0x0000, "shape: a line from the first to the last tap");
+        CHECK(px(&app, 80, 60) == BG_COLOR, "shape: nothing off the line");
+        key(&app, K_Z);
+        CHECK(px(&app, 80, 100) == BG_COLOR, "shape: undo takes the whole outline");
+
+        /* the rectangle needs three vertices */
+        app.shape = SHAPE_RECT;
+        app.sp_n = 0;
+        tap(&app, 60, 240);                      /* canvas (30,120) */
+        tap(&app, 60, 380);                      /* canvas (30,190) */
+        CHECK(app.sp_n == 2, "shape: rect waits for its third vertex");
+        tap(&app, 220, 380);                     /* canvas (110,190) */
+        CHECK(app.sp_n == 0 && app.undo.n == 1, "shape: rect done after three taps");
+        CHECK(px(&app, 30, 190) == 0x0000 && px(&app, 110, 190) == 0x0000 &&
+              px(&app, 110, 120) == 0x0000 && px(&app, 30, 120) == 0x0000,
+              "shape: all four corners of the rectangle");
+        CHECK(px(&app, 70, 155) == BG_COLOR, "shape: the rectangle stays an outline");
+
+        /* circles and ellipses land somewhere sane */
+        app.shape = SHAPE_CIRCLE;
+        app.sp_n = 0;
+        app.pal.slot[2].col = 0xF800;            /* red */
+        app.pal.slot[2].a = 255;
+        app.pal.cur = 2;
+        tap(&app, 160, 200);                     /* centre (80,100) */
+        tap(&app, 200, 200);                     /* radius 20 */
+        {
+            int hit = 0;
+            for (i = 0; i < CP_W; i++)
+                if (px(&app, i, 100) == 0xF800)
+                    hit++;
+            CHECK(hit >= 2, "shape: the circle has a left and a right edge");
+            CHECK(px(&app, 80, 100) != 0xF800, "shape: the circle is hollow");
+        }
+
+        app.shape = SHAPE_ELLIPSE;
+        app.sp_n = 0;
+        app.pal.slot[3].col = 0x001F;            /* blue */
+        app.pal.slot[3].a = 255;
+        app.pal.cur = 3;
+        tap(&app, 100, 400);                     /* canvas (50,200) */
+        tap(&app, 260, 400);                     /* canvas (130,200) */
+        tap(&app, 180, 340);                     /* canvas (90,170): bulge up */
+        CHECK(app.sp_n == 0 && app.undo.n == 3, "shape: the ellipse needs three taps");
+        {
+            int top = CP_H, bot = -1;
+            for (i = 0; i < CP_H; i++)
+                if (px(&app, 90, i) == 0x001F) {
+                    if (i < top) top = i;
+                    if (i > bot) bot = i;
+                }
+            CHECK(top < 200 && bot > 200, "shape: the ellipse bulges on both sides");
+        }
+
+        /* a row 1 tool leaves shape mode */
+        key(&app, K_1);
+        CHECK(app.shape == SHAPE_NONE, "shape: a tool button leaves shape mode");
+        app.pal.cur = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
     }
 
     app_dispose(&app);

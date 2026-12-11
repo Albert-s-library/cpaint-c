@@ -92,6 +92,11 @@ extern int (*Battery_GetVoltage)(void);
 #endif
 #endif
 
+int plat_key_down_known(void)
+{
+    return 1;                  /* Input_IsAnyKeyDown() is what the auto-repeat uses */
+}
+
 int plat_battery_cv(void)
 {
 #ifdef CP_NO_BATTERY

@@ -31,6 +31,7 @@ STORE_SET = {
     "store_brush": "brush",
     "store_file": "file",
     "store_zoom": "zoom",
+    "store_shape": "shape",
 }
 COVER = "CPaintC"
 

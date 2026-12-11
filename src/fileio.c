@@ -69,18 +69,19 @@ int app_load_config(cp_app *a)
     if (buf[0] != 'C' || buf[1] != 'P' || buf[2] != 'C' || buf[3] != '3')
         return -1;
 
-    a->pal.cur = (buf[5] < CP_SLOTS) ? buf[5] : 0;
-    a->pal.edit = (buf[6] >= PAL_FIXED && buf[6] < CP_SLOTS) ? buf[6] : PAL_FIXED;
+    a->pal.cur = (buf[5] < CP_COLOR_SLOTS) ? buf[5] : 0;
+    a->pal.edit = (buf[6] >= PAL_FIXED && buf[6] < CP_COLOR_SLOTS) ? buf[6] : PAL_FIXED;
     for (i = 0; i < CP_SLOTS; i++) {
         a->pal.slot[i].col = get16(&buf[CFG_HEAD + i * 3]);
         a->pal.slot[i].a = buf[CFG_HEAD + i * 3 + 2];
     }
-    /* slot 0/1/2 keep their meaning no matter what the file says */
+    /* black and white are fixed; everything else is whatever the user made it.
+     * (Up to 1.4 this forced slot 2 to the transparent colour on every start,
+     * wiping the user's third colour.) */
     a->pal.slot[0].col = 0x0000;
     a->pal.slot[0].a = ALPHA_OPAQUE;
     a->pal.slot[1].col = 0xFFDF;
     a->pal.slot[1].a = ALPHA_OPAQUE;
-    a->pal.slot[2].a = 0;
     return 0;
 }
 

@@ -177,7 +177,14 @@ int main(void)
     shot(&a, "store_zoom");
     shot(&a, "04_zoom8");
 
+    /* the shape picker page */
+    app_shape_open(&a);
+    a.shape = SHAPE_NONE;
+    shot(&a, "store_shape");
+    shot(&a, "10_shape");
+
     /* half transparent top layer */
+    a.screen = SCREEN_MAIN;
     a.zoom = 2;
     a.pan_x = 0;
     a.pan_y = 0;

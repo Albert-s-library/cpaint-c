@@ -22,9 +22,9 @@
 #define ROW1_Y   (VIEW_H)         /* 480 */
 #define ROW1_H   22
 #define BTN_W    40
-#define ROW2_Y   503
-#define SW_W     20
-#define SW_H     22
+#define ROW2_Y   UI_ROW2_Y
+#define SW_W     UI_SW_W
+#define SW_H     UI_SW_H
 
 /* selection action bar */
 #define SELBAR_Y 456
@@ -199,9 +199,17 @@ int ui_bar_swatch(int x, int y)
 {
     if (y < ROW2_Y || y >= ROW2_Y + SW_H)
         return -1;
-    if (x < 0 || x >= SW_W * CP_SLOTS)
+    if (x < 0 || x >= SW_W * CP_COLOR_SLOTS)
         return -1;
     return x / SW_W;
+}
+
+/* the last cell of the colour bar is the shape button, not a colour */
+int ui_bar_shape(int x, int y)
+{
+    if (y < ROW2_Y || y >= ROW2_Y + SW_H)
+        return 0;
+    return (x >= SW_W * CP_SHAPE_CELL && x < SW_W * CP_SLOTS) ? 1 : 0;
 }
 
 int ui_color_hit(int x, int y)
@@ -234,7 +242,7 @@ static int grid_hit(int x, int y, int y0, int rows)
 int ui_color_slot(int x, int y)
 {
     int i = grid_hit(x, y, CS_SLOT_Y, 2);
-    return (i >= 0 && i < CP_SLOTS) ? i : -1;
+    return (i >= 0 && i < CP_COLOR_SLOTS) ? i : -1;
 }
 
 int ui_color_prep_at(int x, int y)
@@ -445,6 +453,47 @@ static const char *BUTTON_LABELS[BTN_COUNT] = {
     "PEN", "ERS", "FIL", "PIK", "SEL", "PAN", "BRS", "COL"
 };
 
+/* little circle outline, used by the shape button icon */
+static void icon_circle(uint16_t *fb, int cx, int cy, int r, uint16_t col)
+{
+    int x = 0, y = r, d = 3 - 2 * r;
+
+    while (x <= y) {
+        ui_fill(fb, cx + x, cy + y, 1, 1, col);
+        ui_fill(fb, cx - x, cy + y, 1, 1, col);
+        ui_fill(fb, cx + x, cy - y, 1, 1, col);
+        ui_fill(fb, cx - x, cy - y, 1, 1, col);
+        ui_fill(fb, cx + y, cy + x, 1, 1, col);
+        ui_fill(fb, cx - y, cy + x, 1, 1, col);
+        ui_fill(fb, cx + y, cy - x, 1, 1, col);
+        ui_fill(fb, cx - y, cy - x, 1, 1, col);
+        if (d < 0) {
+            d += 4 * x + 6;
+        } else {
+            d += 4 * (x - y) + 10;
+            y--;
+        }
+        x++;
+    }
+}
+
+/* the shape button: a square, a circle and a line, i.e. "shapes" */
+static void draw_shape_icon(cp_app *a, uint16_t *fb, int x)
+{
+    int active = a->shape != SHAPE_NONE;
+    uint16_t fg = active ? UI_FG : 0xC618u;
+
+    ui_fill(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, active ? 0x39E7 : UI_BG);
+    if (active)
+        ui_frame(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, UI_FG);
+    else
+        ui_frame(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, UI_DIM);
+
+    ui_frame(fb, x + 3, ROW2_Y + 4, 8, 7, fg);          /* square */
+    icon_circle(fb, x + 12, ROW2_Y + 14, 5, fg);        /* circle */
+    ui_fill(fb, x + 3, ROW2_Y + 18, 6, 1, fg);          /* line   */
+}
+
 static void draw_bar(cp_app *a, uint16_t *fb)
 {
     int i;
@@ -469,7 +518,7 @@ static void draw_bar(cp_app *a, uint16_t *fb)
         text_center3(fb, x, ROW1_Y + 6, BTN_W, BUTTON_LABELS[i], UI_FG, 2);
     }
 
-    for (i = 0; i < CP_SLOTS; i++) {
+    for (i = 0; i < CP_COLOR_SLOTS; i++) {
         int x = i * SW_W;
         ui_swatch(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, &a->pal.slot[i]);
         if (i == a->pal.cur)
@@ -479,19 +528,24 @@ static void draw_bar(cp_app *a, uint16_t *fb)
         else
             ui_frame(fb, x + 1, ROW2_Y + 1, SW_W - 2, SW_H - 2, UI_BG);
     }
+    draw_shape_icon(a, fb, SW_W * CP_SHAPE_CELL);
     ui_fill(fb, 0, ROW1_Y, SCREEN_W, 1, UI_FG);
 }
 
-/* The indicator box the user taps to open the menu.  It doubles as the status
+/* the indicator box the user taps to open the menu.  It doubles as the status
  * display: which layer is active, the zoom, the brush size, the pen opacity
  * and - the part that has to be readable while drawing - how many undo and
  * redo steps are waiting.  The two small lines use the 5x7 UI font: the 3x5
  * pixel font squeezed to scale 1 is unreadable on a real calculator. */
+static const char *SHAPE_SHORT[SHAPE_COUNT] = {
+    "", "LINE", "SQR", "CIRC", "RECT", "ELLI"
+};
+
 static void draw_menu_box(cp_app *a, uint16_t *fb)
 {
     int x = box_x(a);
     int vis = a->vis[a->cv.active];
-    char lay[8], mid[32], cnt[32];
+    char lay[8], mid[32], cnt[32], shp[16];
 
     cp_fmt(lay, sizeof(lay), "L%d", a->cv.active + 1);
     cp_fmt(mid, sizeof(mid), "ZOOM %dX SIZE %d A%d", a->zoom, a->size, a->opacity);
@@ -501,10 +555,34 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
     ui_fill(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
     ui_frame(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_FG);
     ui_text(fb, x + 6, 5, "MENU", UI_FG, 2);
+    if (a->shape != SHAPE_NONE) {
+        /* the shape tool is placing points: show which shape and how many */
+        cp_fmt(shp, sizeof(shp), "%s %d/%d", SHAPE_SHORT[a->shape], a->sp_n,
+               shape_points(a->shape));
+        ui_text5(fb, x + 44, 7, shp, UI_ON, 1);
+    }
     /* the layer badge sits on the right, green while the layer is visible */
     ui_text(fb, x + UI_BOX_W - 22, 5, lay, vis ? UI_ON : UI_ACC, 2);
     ui_text5(fb, x + 6, 17, mid, UI_DIM, 1);
     ui_text5(fb, x + 6, 27, cnt, a->undo.nr > 0 ? UI_ACC : UI_DIM, 1);
+}
+
+/* taps that are waiting for the rest of the shape */
+static void draw_shape_marks(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1)
+{
+    int i;
+
+    if (a->shape == SHAPE_NONE || a->sp_n <= 0)
+        return;
+    for (i = 0; i < a->sp_n; i++) {
+        int sx, sy;
+
+        ui_canvas_to_screen(a, a->sp_x[i], a->sp_y[i], &sx, &sy);
+        if (sx + 5 < x0 || sx - 5 >= x1 || sy + 5 < y0 || sy - 5 >= y1)
+            continue;
+        ui_fill(fb, sx - 4, sy, 9, 1, UI_ACC);
+        ui_fill(fb, sx, sy - 4, 1, 9, UI_ACC);
+    }
 }
 
 /* ------------------------------------------------------- full screen menu */
@@ -627,7 +705,7 @@ static void ui_render_menu(cp_app *a)
 
     /* the small print lives above EXIT: below it there is no room left (the
      * last line used to run off the bottom edge of the screen) */
-    ui_text5(fb, 10, MN_EXIT_Y - 32, "CP PAINT-C 1.4", UI_DIM, 1);
+    ui_text5(fb, 10, MN_EXIT_Y - 32, "CP PAINT-C 1.5", UI_DIM, 1);
     ui_text5(fb, 10, MN_EXIT_Y - 18, "TAP THE BOX IN THE CANVAS CORNER ANY TIME",
              UI_DIM, 1);
     panel_button(fb, 8, MN_EXIT_Y, SCREEN_W - 16, MN_EXIT_H, "EXIT", 0xA000, UI_FG);
@@ -975,6 +1053,96 @@ static void ui_render_file(cp_app *a)
     text5_center(fb, 168, CS_BTN_Y + 17, 144, "OK", 0xFFFF, 2);
 }
 
+/* ---------------------------------------------------------- shape picker */
+
+#define SH_ROW_Y0 70
+#define SH_ROW_H  72
+#define SH_CELL_H 60
+#define SH_COL_W  148
+#define SH_COL2_X 164
+
+static const char *SHAPE_NAMES[SHAPE_COUNT] = {
+    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE"
+};
+
+int ui_shape_hit(int x, int y)
+{
+    int col, row, idx;
+
+    if (y >= CS_BTN_Y && y < CS_BTN_Y + CS_BTN_H)
+        return SHAPE_HIT_CLOSE;
+    if (y < SH_ROW_Y0 || x < 8)
+        return -1;
+    row = (y - SH_ROW_Y0) / SH_ROW_H;
+    if (row > 2 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
+        return -1;
+    if (x >= SH_COL2_X) {
+        if (x >= SH_COL2_X + SH_COL_W)
+            return -1;
+        col = 1;
+    } else {
+        if (x >= 8 + SH_COL_W)
+            return -1;
+        col = 0;
+    }
+    idx = row * 2 + col;
+    if (idx >= SHAPE_ELLIPSE)                  /* the last row has one button */
+        return (idx == SHAPE_ELLIPSE - 1) ? SHAPE_ELLIPSE : -1;
+    return SHAPE_LINE + idx;
+}
+
+static void shape_button(uint16_t *fb, int x, int y, int w, int h, int shape,
+                         int active)
+{
+    char buf[12];
+
+    ui_fill(fb, x, y, w, h, active ? 0x39E7 : UI_BTN);
+    ui_frame(fb, x, y, w, h, active ? UI_ON : UI_DIM);
+    text5_center(fb, x, y + 10, w, SHAPE_NAMES[shape], active ? UI_ON : UI_FG, 2);
+    cp_fmt(buf, sizeof(buf), "%d PTS", shape_points(shape));
+    text5_center(fb, x, y + 34, w, buf, UI_DIM, 1);
+}
+
+static void ui_render_shape(cp_app *a)
+{
+    static const char *HELP[SHAPE_COUNT] = {
+        "",
+        "2 TAPS: START, END",
+        "2 TAPS: A CORNER AND THE SIZE",
+        "2 TAPS: CENTRE, EDGE",
+        "3 TAPS: ONE EDGE, THEN WIDTH",
+        "3 TAPS: MAJOR AXIS, THEN WIDTH"
+    };
+    uint16_t *fb = plat_fb();
+    int s;
+
+    ui_fill(fb, 0, 0, SCREEN_W, SCREEN_H, UI_BG2);
+    ui_text5(fb, 10, 8, "SHAPE", UI_ACC, 2);
+    ui_text5(fb, 10, 30, "PICK ONE, THEN TAP THE CANVAS", UI_DIM, 1);
+
+    for (s = SHAPE_LINE; s < SHAPE_COUNT; s++) {
+        int idx = s - SHAPE_LINE;
+        int col = idx & 1, row = idx >> 1;
+        int x = col ? SH_COL2_X : 8;
+        int y = SH_ROW_Y0 + row * SH_ROW_H;
+        shape_button(fb, x, y, SH_COL_W, SH_CELL_H, s, a->shape == s);
+    }
+
+    for (s = SHAPE_LINE; s < SHAPE_COUNT; s++) {
+        int y = 300 + (s - SHAPE_LINE) * 13;
+        ui_text5(fb, 10, y, SHAPE_NAMES[s], UI_DIM, 1);
+        ui_text5(fb, 74, y, HELP[s], UI_DIM, 1);
+    }
+    ui_text5(fb, 10, 384, "THE OUTLINE USES THE CURRENT COLOUR,", UI_DIM, 1);
+    ui_text5(fb, 10, 398, "BRUSH SIZE AND LAYER, ONE UNDO STEP.", UI_DIM, 1);
+    ui_text5(fb, 10, 420, "A ROW 1 TOOL LEAVES SHAPE MODE.", UI_DIM, 1);
+
+    ui_fill(fb, 8, CS_BTN_Y, SCREEN_W - 16, CS_BTN_H, UI_BTN);
+    ui_frame(fb, 8, CS_BTN_Y, SCREEN_W - 16, CS_BTN_H, UI_FG);
+    text5_center(fb, 8, CS_BTN_Y + 17, SCREEN_W - 16, "BACK TO THE CANVAS",
+                 UI_FG, 2);
+}
+
 /* --------------------------------------------------------------- toast */
 
 static void draw_toast(cp_app *a, uint16_t *fb)
@@ -999,6 +1167,7 @@ void ui_render_rect(cp_app *a, int x0, int y0, int x1, int y1)
     if (x0 < x1 && y0 < vy1) {
         draw_view_rect(a, fb, x0, y0, x1, vy1);
         draw_sel_marker(a, fb, x0, y0, x1, vy1);
+        draw_shape_marks(a, fb, x0, y0, x1, vy1);
         {
             int bx = box_x(a);
             if (x1 > bx && x0 < bx + UI_BOX_W && vy1 > 2 && y0 < 2 + UI_BOX_H)
@@ -1018,11 +1187,13 @@ void ui_render(cp_app *a)
     case SCREEN_COLOR: ui_render_color(a); return;
     case SCREEN_BRUSH: ui_render_brush(a); return;
     case SCREEN_FILE:  ui_render_file(a);  return;
+    case SCREEN_SHAPE: ui_render_shape(a); return;
     default: break;
     }
 
     draw_view_rect(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_sel_marker(a, fb, 0, 0, SCREEN_W, VIEW_H);
+    draw_shape_marks(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_sel_bar(a, fb);
     draw_menu_box(a, fb);
     draw_bar(a, fb);

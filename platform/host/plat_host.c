@@ -117,6 +117,11 @@ int plat_any_key_down(void)
     return 0;
 }
 
+int plat_key_down_known(void)
+{
+    return 0;   /* the tests inject press and release pairs themselves */
+}
+
 /* the desktop has no ADC: a fixed reading keeps the menu layout testable */
 int plat_battery_cv(void)
 {

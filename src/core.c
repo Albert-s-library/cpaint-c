@@ -12,6 +12,28 @@ static inline int div255(int x)
     return (x + 1 + (x >> 8)) >> 8;
 }
 
+/* Layer 0 is the sheet of paper.  Erasing it must paint the paper colour, not
+ * punch a transparent hole: the hole looks identical on screen (there is
+ * nothing behind the sheet) but it splits the layer into two "colours", and
+ * the fill tool then stops at its border - the "erase once, fill, and the fill
+ * leaves a hole" bug.  Keeping the sheet opaque also keeps the merge, the
+ * layer exchange and the fill tool working on a single notion of "empty". */
+static inline int layer_is_sheet(int layer)
+{
+    return layer == 0;
+}
+
+/* set one pixel of `layer` to "empty" */
+static inline void layer_erase_px(cp_layer *L, int layer, size_t i)
+{
+    if (layer_is_sheet(layer)) {
+        L->col[i] = BG_COLOR;
+        L->a[i] = ALPHA_OPAQUE;
+    } else {
+        L->a[i] = 0;
+    }
+}
+
 /* ---------------------------------------------------------------- canvas */
 
 int canvas_init(cp_canvas *c)
@@ -60,9 +82,18 @@ void canvas_clear(cp_canvas *c, int layer, uint16_t color)
 void canvas_blank(cp_canvas *c, int layer)
 {
     cp_layer *L;
+    size_t n;
     if (layer < 0 || layer >= CP_LAYERS)
         return;
     L = &c->l[layer];
+    n = (size_t)CP_W * CP_H;
+    if (layer_is_sheet(layer)) {         /* the sheet goes back to white paper */
+        while (n--) {
+            L->col[n] = BG_COLOR;
+            L->a[n] = ALPHA_OPAQUE;
+        }
+        return;
+    }
     memset(L->a, 0, (size_t)CP_W * CP_H);
 }
 
@@ -88,7 +119,7 @@ void canvas_erase(cp_canvas *c, int layer, int x, int y)
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
     L = &c->l[layer];
-    L->a[(size_t)y * CP_W + x] = 0;
+    layer_erase_px(L, layer, (size_t)y * CP_W + x);
 }
 
 uint16_t canvas_get(const cp_canvas *c, int layer, int x, int y)
@@ -282,7 +313,7 @@ void canvas_clear_rect(cp_canvas *c, int layer, int x0, int y0, int x1, int y1)
     L = &c->l[layer];
     for (y = y0; y < y1; y++)
         for (x = x0; x < x1; x++)
-            L->a[(size_t)y * CP_W + x] = 0;
+            layer_erase_px(L, layer, (size_t)y * CP_W + x);
 }
 
 /* ------------------------------------------------------------------ undo */
@@ -697,7 +728,7 @@ void palette_reset(cp_palette *p)
 const cp_color *palette_cur(const cp_palette *p)
 {
     int i = p->cur;
-    if (i < 0 || i >= CP_SLOTS)
+    if (i < 0 || i >= CP_COLOR_SLOTS)
         i = 0;
     return &p->slot[i];
 }
@@ -705,12 +736,12 @@ const cp_color *palette_cur(const cp_palette *p)
 int palette_is_user(const cp_palette *p, int slot)
 {
     (void)p;
-    return slot >= PAL_FIXED && slot < CP_SLOTS;
+    return slot >= PAL_FIXED && slot < CP_COLOR_SLOTS;
 }
 
 void palette_select(cp_palette *p, int slot)
 {
-    if (slot < 0 || slot >= CP_SLOTS)
+    if (slot < 0 || slot >= CP_COLOR_SLOTS)   /* the last bar cell is the shape button */
         return;
     p->cur = slot;
     if (palette_is_user(p, slot))
@@ -745,7 +776,7 @@ static void stamp_px(cp_canvas *c, int layer, int x, int y, int erase,
     L = &c->l[layer];
     i = (size_t)y * CP_W + x;
     if (erase) {
-        L->a[i] = 0;
+        layer_erase_px(L, layer, i);
         return;
     }
     canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
@@ -794,9 +825,17 @@ typedef struct {
 
 #define FILL_STACK 384
 
-static int fill_match(const cp_layer *L, size_t i, int seed_a, uint16_t seed_c)
+/* Does pixel `i` belong to the region the seed started in?  On the sheet a
+ * transparent hole counts as plain paper, so a document that was erased
+ * before 1.5 still fills in one go instead of stopping at the hole. */
+static inline int fill_match(const cp_layer *L, size_t i, int seed_a,
+                             uint16_t seed_c, int sheet)
 {
-    return L->a[i] == seed_a && (seed_a == 0 || L->col[i] == seed_c);
+    int al = L->a[i];
+
+    if (sheet && al == 0)
+        return seed_a == ALPHA_OPAQUE && seed_c == BG_COLOR;
+    return al == seed_a && (seed_a == 0 || L->col[i] == seed_c);
 }
 
 void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
@@ -806,6 +845,9 @@ void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
     int sp = 0;
     int seed_a;
     uint16_t seed_c;
+    int sheet, to_paper;
+    uint16_t wc;
+    uint8_t wa;
     unsigned long budget;
 
     if (layer < 0 || layer >= CP_LAYERS)
@@ -813,21 +855,31 @@ void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
     if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
         return;
     L = &c->l[layer];
+    sheet = layer_is_sheet(layer);
     seed_a = L->a[(size_t)y * CP_W + x];
     seed_c = L->col[(size_t)y * CP_W + x];
+    if (sheet && seed_a == 0) {
+        seed_a = ALPHA_OPAQUE;
+        seed_c = BG_COLOR;
+    }
 
     /* filling with what is already there would never terminate: every filled
      * pixel would still match the seed */
     if (seed_a == alpha && (alpha == 0 || seed_c == color))
         return;
 
+    /* filling the sheet with transparency washes it back to white paper */
+    to_paper = (alpha == 0 && sheet);
+    wc = to_paper ? BG_COLOR : color;
+    wa = (uint8_t)(to_paper ? ALPHA_OPAQUE : alpha);
+
     budget = (unsigned long)CP_W * CP_H * 4;
 
     {
         int xl = x, xr = x;
-        while (xl > 0 && fill_match(L, (size_t)y * CP_W + xl - 1, seed_a, seed_c))
+        while (xl > 0 && fill_match(L, (size_t)y * CP_W + xl - 1, seed_a, seed_c, sheet))
             xl--;
-        while (xr < CP_W - 1 && fill_match(L, (size_t)y * CP_W + xr + 1, seed_a, seed_c))
+        while (xr < CP_W - 1 && fill_match(L, (size_t)y * CP_W + xr + 1, seed_a, seed_c, sheet))
             xr++;
         stack[sp].xl = xl;
         stack[sp].xr = xr;
@@ -845,11 +897,11 @@ void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
                 continue;
             nx = s.xl;
             while (nx <= s.xr) {
-                if (fill_match(L, (size_t)ny * CP_W + nx, seed_a, seed_c)) {
+                if (fill_match(L, (size_t)ny * CP_W + nx, seed_a, seed_c, sheet)) {
                     int a = nx, b = nx;
-                    while (a > 0 && fill_match(L, (size_t)ny * CP_W + a - 1, seed_a, seed_c))
+                    while (a > 0 && fill_match(L, (size_t)ny * CP_W + a - 1, seed_a, seed_c, sheet))
                         a--;
-                    while (b < CP_W - 1 && fill_match(L, (size_t)ny * CP_W + b + 1, seed_a, seed_c))
+                    while (b < CP_W - 1 && fill_match(L, (size_t)ny * CP_W + b + 1, seed_a, seed_c, sheet))
                         b++;
                     if (sp < FILL_STACK) {
                         stack[sp].xl = a;
@@ -866,8 +918,8 @@ void tool_fill(cp_canvas *c, int layer, uint16_t color, int alpha, int x, int y)
         /* paint this span after its neighbours were queued */
         for (nx = s.xl; nx <= s.xr; nx++) {
             size_t i = (size_t)s.y * CP_W + nx;
-            L->col[i] = color;
-            L->a[i] = (uint8_t)alpha;
+            L->col[i] = wc;
+            L->a[i] = wa;
         }
     }
 }

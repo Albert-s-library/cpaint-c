@@ -42,7 +42,7 @@ extern "C" void calcExit(void)
 APP_NAME("CPaint-C")
 APP_DESCRIPTION("Pixel painter: 2 alpha layers, undo/redo, selection, zoom")
 APP_AUTHOR("classpad workspace")
-APP_VERSION("1.4.0")
+APP_VERSION("1.5.0")
 
 int main(void)
 {

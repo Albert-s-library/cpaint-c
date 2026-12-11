@@ -60,6 +60,11 @@ int plat_any_key_down(void)
     return 0;   /* Windows already repeats WM_KEYDOWN for a held key */
 }
 
+int plat_key_down_known(void)
+{
+    return 0;   /* WM_KEYUP always arrives */
+}
+
 /* a desktop PC has no calculator battery: report "unknown" so the menu shows
  * BATTERY N/A instead of an invented percentage */
 int plat_battery_cv(void)

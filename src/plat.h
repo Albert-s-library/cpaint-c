@@ -11,6 +11,12 @@ int  plat_poll_nowait(cp_event *ev);    /* 0 when nothing is pending    */
 void plat_sleep(int ms);                /* used by the key auto-repeat  */
 int  plat_any_key_down(void);           /* for the arrow-key auto-repeat */
 
+/* 1 when plat_any_key_down() is a trustworthy answer on this platform.  The
+ * undo/redo key latch needs it: the firmware sometimes drops a key release,
+ * and then Input_IsAnyKeyDown() is the only way to notice the key is gone.
+ * The desktop layers rely on the release event instead. */
+int  plat_key_down_known(void);
+
 /* battery voltage in centivolts (574 = 5.74 V), -1 when the platform cannot
  * tell.  Only called when the menu opens, so it may be a slow ADC read. */
 int  plat_battery_cv(void);

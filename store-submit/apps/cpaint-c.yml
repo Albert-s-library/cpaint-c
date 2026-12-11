@@ -2,7 +2,7 @@ id:          46
 slug:        cpaint-c
 name:        CPaint-C
 author:      Albert-s-library
-description: Native C paint app for the fx-CP400: two alpha layers, smooth brush, selection tools, BMP import and export.
+description: Native C paint app for the fx-CP400: two alpha layers, shape tools, smooth brush, selection, BMP import and export.
 downloadUrl: https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3
 detailsUrl:  https://github.com/Albert-s-library/cpaint-c
 format:      .hh3
@@ -16,6 +16,7 @@ screenshots:
   - /store/images/cpaint-c/brush.png
   - /store/images/cpaint-c/file.png
   - /store/images/cpaint-c/zoom.png
+  - /store/images/cpaint-c/shape.png
 tags:
   - Graphics
   - Utility
@@ -28,15 +29,17 @@ longDescription: |
 
   - Two 8 bit alpha layers, each one can be hidden, cleared, merged or exchanged with the other
   - Merge and layer exchange are single undo steps and bring the layer state back with them
+  - Line, square, circle, rectangle and ellipse outlines from two or three taps, one undo step each
   - A status box on the canvas shows the active layer, zoom, brush size, opacity and how many undo / redo steps are left
   - Battery gauge in the menu header (voltage and percentage, read every time the menu opens)
   - Brush size, spacing, opacity and flow; opacity 0 paints transparency, which means it erases
-  - A transparent colour in the colour picker: paint with it or fill with it to clear areas
+  - The bottom layer is paper: erasing it gives white paper back, so a fill never leaves holes behind
   - Smooth strokes: sampled points are joined with a quadratic curve, and no sample is dropped
   - Selection with move, copy, cut, delete and paste
   - Zoom 2x to 8x with a pixel grid from 6x, 8 undo steps
   - BMP import (1/4/8/16/24/32 bpp, paletted, top down or bottom up, any size) and BMP export
-  - Project files keep both layers
+  - Project files keep both layers, the colour memory keeps the 13 custom colours
+  - Saving shows a progress box that closes itself as soon as the write finished
 
   ## Controls
 
