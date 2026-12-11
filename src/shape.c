@@ -205,17 +205,6 @@ static const uint8_t BAYER8[64] = {
     63, 31, 55, 23, 61, 29, 53, 21
 };
 
-/* stable pseudo random threshold 0..63 for the scattered dither: the same
- * pixel always gets the same value, so filling twice looks the same */
-static int noise64(int x, int y)
-{
-    unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
-
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h ^= h >> 16;
-    return (int)(h & 63u);
-}
-
 static uint16_t lerp565(uint16_t a, uint16_t b, int t)   /* t: 0..256 */
 {
     int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
@@ -258,6 +247,7 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
     int vx, vy, hx, hy, vv, hh2, hlen, wn, i, x, y;
     int minx, miny, maxx, maxy;
     static uint16_t ta[CP_W + 1], tb[CP_W + 1];
+    static int err_cur[CP_W + 2], err_nxt[CP_W + 2];   /* Floyd-Steinberg */
     int uhx = 0, uhy = 0;
 
     if (!rect_corners(xs, ys, cx, cy))
@@ -320,49 +310,80 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
     if (maxx > CP_W - 1) maxx = CP_W - 1;
     if (maxy > CP_H - 1) maxy = CP_H - 1;
 
+    for (i = 0; i < CP_W + 2; i++) {
+        err_cur[i] = 0;
+        err_nxt[i] = 0;
+    }
+
     for (y = miny; y <= maxy; y++) {
+        int ltr = (mode != 1) || ((y & 1) == 0);   /* serpentine for FS */
+
+        for (i = 0; i < CP_W + 2; i++)
+            err_nxt[i] = 0;
+
         for (x = minx; x <= maxx; x++) {
             int dx = x - cx[0], dy = y - cy[0];
             int strip = (dx * vx + dy * vy) * 256 / vv;      /* along  */
             int w = (dx * hx + dy * hy) * 256 / hh2;         /* across */
             uint16_t ca, cb, col;
-            int m, span;
+            int si;
 
             if (strip < 0 || strip > 256 || w < 0 || w > 256)
                 continue;
-            {
-                int si = strip * wn / 256;
-                if (si > wn)
-                    si = wn;
-                ca = ta[si];
-                cb = tb[si];
-            }
-
-            if (mode == 0) {
-                m = BAYER2[(y & 1) * 2 + (x & 1)] * 16;      /* 0..48 */
-                span = 64;
-            } else if (mode == 1) {
-                m = noise64(x, y);                           /* 0..63 */
-                span = 64;
-            } else {
-                m = BAYER8[(y & 7) * 8 + (x & 7)];           /* 0..63 */
-                span = 64;
-            }
+            si = strip * wn / 256;
+            if (si > wn)
+                si = wn;
+            ca = ta[si];
+            cb = tb[si];
 
             if (mode == 2) {
-                /* three layers: A -> midpoint -> B, so the ramp has a real
-                 * in between colour instead of only the two ends */
-                uint16_t mid = lerp565(ca, cb, 128);
-                if (w < 128)
-                    col = (((w * span) + 32) / 128 > m) ? mid : ca;
-                else
-                    col = ((((w - 128) * span) + 32) / 128 > m) ? cb : mid;
+                /* four colour layers (A, 1/3, 2/3, B) picked with an 8x8
+                 * matrix: three in between steps, tightly spaced */
+                int x3 = w * 3;
+                int base = x3 / 256;
+                int frac = x3 & 255;
+                int thr = BAYER8[(y & 7) * 8 + (x & 7)] * 4;
+                int lvl = base + (frac > thr ? 1 : 0);
+
+                if (lvl < 0)
+                    lvl = 0;
+                if (lvl > 3)
+                    lvl = 3;
+                col = lerp565(ca, cb, lvl * 256 / 3);
+            } else if (mode == 1) {
+                /* Floyd-Steinberg: the error of every pixel is pushed to its
+                 * neighbours, so the dots clump and look organic instead of
+                 * like white noise */
+                int t = w + err_cur[x + 1];
+                int e;
+
+                if (t > 128) {
+                    col = cb;
+                    e = t - 256;
+                } else {
+                    col = ca;
+                    e = t;
+                }
+                {
+                    int step = ltr ? 1 : -1;
+                    int a = ltr ? 7 : 7, b2 = ltr ? 3 : 3;
+                    (void)a;
+                    (void)b2;
+                    err_cur[x + 1 + step] += e * 7 / 16;
+                    err_nxt[x + 1 - step] += e * 3 / 16;
+                    err_nxt[x + 1] += e * 5 / 16;
+                    err_nxt[x + 1 + step] += e * 1 / 16;
+                }
             } else {
-                /* rounded, so the last row is really all B and the first all A */
-                col = (((w * span) + 32) / 256 > m) ? cb : ca;
+                /* 2x2 grid, two colours: the coarse retro pattern */
+                int m = BAYER2[(y & 1) * 2 + (x & 1)] * 16;   /* 0..48 */
+                col = (((w * 64) + 32) / 256 > m) ? cb : ca;
             }
             canvas_set(c, layer, x, y, col);
         }
+
+        for (i = 0; i < CP_W + 2; i++)
+            err_cur[i] = err_nxt[i];
     }
 }
 

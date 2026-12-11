@@ -853,27 +853,75 @@ void app_tool_select(cp_app *a, int tool)
 
 /* ------------------------------------------------------- anti aliasing
  *
- * Selective anti aliasing, the way pixel art people do it (a 50% pixel in the
- * notches of a staircase, never grey on every step):
+ * Selective anti aliasing, following the pixel art rules (Pixel Logic ch.2,
+ * Saint11's tutorial): an AA pixel belongs in the inner corner of a staircase
+ * step, its strip is about a third of the step's run, two thirds is the
+ * maximum before it reads as a second line, and a shade that runs parallel
+ * along the whole contour is banding, not AA.
  *
- *   EDGE 1  one 50% pixel per diagonal jaggie, straight edges stay sharp
- *   EDGE 2  one 50% ring around the whole outline
- *   EDGE 3  two rings: 50% then 25%
+ *   EDGE 1  the corner pixel of every step, 50%
+ *   EDGE 2  the same, plus a strip along the longer run (a third of it)
+ *   EDGE 3  a dark corner then a lighter strip beyond (a third + a third)
  *
- * The mask is the stroke coverage buffer: 1 = painted, 2 = first ring,
- * 3 = second ring.  The ring pixels are painted with the brush colour at
- * partial alpha, so they blend with whatever is underneath instead of
- * covering it. */
-#define AA_EDGE_COV 128         /* 50% */
-#define AA_OUTER_COV 64         /* 25% */
+ * The mask is the stroke coverage buffer: 1 = painted, 2/3/4 = AA pixels at
+ * 50/25/0 %.  They are painted with the brush colour at partial alpha, so they
+ * blend with what is underneath instead of covering it. */
+#define AA_EDGE_COV 128         /* 50%, the corner shade */
+#define AA_OUTER_COV 64         /* 25%, the shade beyond it  */
 #define AA_INK 96               /* coverage above this counts as painted */
+#define AA_MAX_STRIP 4
+
+/* painted neighbours of (x, y), walking outwards; returns the run length */
+static int aa_run(const uint8_t *m, int x, int y, int dx, int dy)
+{
+    int n = 0;
+
+    for (;;) {
+        x += dx;
+        y += dy;
+        if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+            break;
+        if (m[(size_t)y * CP_W + x] != 1)
+            break;
+        n++;
+        if (n > 64)                 /* no run is longer than the canvas */
+            break;
+    }
+    return n;
+}
+
+static void aa_put(cp_app *a, int layer, uint16_t color, int erase,
+                   int x, int y, int cov, int mark)
+{
+    uint8_t *m = a->cov;
+    cp_layer *L;
+
+    if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+        return;
+    if (m[(size_t)y * CP_W + x] != 0)
+        return;                     /* never overwrite the stroke itself */
+    m[(size_t)y * CP_W + x] = (uint8_t)mark;
+    if (erase) {
+        canvas_erase_cov(&a->cv, layer, x, y, cov);
+        return;
+    }
+    L = &a->cv.l[layer];
+    {
+        size_t i = (size_t)y * CP_W + x;
+        uint16_t oc;
+        uint8_t oa;
+        canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
+        L->col[i] = oc;
+        L->a[i] = oa;
+    }
+}
 
 static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
                      int x0, int y0, int x1, int y1)
 {
     uint8_t *m = a->cov;
     int level = a->aa;
-    int x, y, pass;
+    int x, y;
 
     if (level <= 0)
         return;
@@ -889,56 +937,79 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
             m[row + x] = (m[row + x] > AA_INK) ? 1 : 0;
     }
 
-#define AA_AT(px, py) \
+    /* every staircase notch: two perpendicular painted neighbours with an
+     * empty corner between them.  The notch is where the step turns, so that
+     * is where the intermediate pixel goes. */
+    for (y = y0 - 1; y <= y1; y++) {
+        for (x = x0 - 1; x <= x1; x++) {
+            int n, s, w, e, vrun, hrun, len, k;
+            int ex, ey;
+
+            if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
+                continue;
+            if (m[(size_t)y * CP_W + x] != 0)
+                continue;
+#define AA_P(px, py) \
     (((px) < 0 || (px) >= CP_W || (py) < 0 || (py) >= CP_H) \
-        ? 0 : m[(size_t)(py) * CP_W + (px)])
+        ? 0 : m[(size_t)(py) * CP_W + (px)] == 1)
+            n = AA_P(x, y - 1);
+            s = AA_P(x, y + 1);
+            w = AA_P(x - 1, y);
+            e = AA_P(x + 1, y);
+            if (!((n || s) && (w || e)))
+                continue;
+            if ((n && w && AA_P(x - 1, y - 1)) ||
+                (n && e && AA_P(x + 1, y - 1)) ||
+                (s && w && AA_P(x - 1, y + 1)) ||
+                (s && e && AA_P(x + 1, y + 1)))
+                continue;           /* a filled 2x2 block has no step */
+#undef AA_P
 
-    for (pass = 0; pass < (level >= 3 ? 2 : 1); pass++) {
-        int want = (pass == 0) ? 1 : 2;        /* neighbours we look for */
-        int mark = pass + 2;                   /* what we write into the mask */
-        int cov = (pass == 0) ? AA_EDGE_COV : AA_OUTER_COV;
+            /* only one of the pair is painted on each axis for a real notch */
+            if (n && s)
+                continue;
+            if (w && e)
+                continue;
 
-        for (y = y0 - 1; y <= y1; y++) {
-            for (x = x0 - 1; x <= x1; x++) {
-                int n, s, w, e, hit;
+            aa_put(a, layer, color, erase, x, y, AA_EDGE_COV, 2);
 
-                if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
-                    continue;
-                if (m[(size_t)y * CP_W + x] != 0)
-                    continue;
-                n = AA_AT(x, y - 1) == want;
-                s = AA_AT(x, y + 1) == want;
-                w = AA_AT(x - 1, y) == want;
-                e = AA_AT(x + 1, y) == want;
+            if (level >= 2) {
+                /* strip along the longer run, a third of it (two thirds at
+                 * most), the far half in the lighter shade */
+                int strip;
 
-                if (pass == 0 && level == 1) {
-                    /* only the notches: two perpendicular painted neighbours
-                     * with an empty corner between them */
-                    hit = (n && w && !AA_AT(x - 1, y - 1)) ||
-                          (n && e && !AA_AT(x + 1, y - 1)) ||
-                          (s && w && !AA_AT(x - 1, y + 1)) ||
-                          (s && e && !AA_AT(x + 1, y + 1));
+                vrun = n ? aa_run(m, x, y, 0, -1) : aa_run(m, x, y, 0, 1);
+                hrun = w ? aa_run(m, x, y, -1, 0) : aa_run(m, x, y, 1, 0);
+                len = (vrun > hrun ? vrun : hrun);
+                len = (len + 2) / 3;
+                if (len > AA_MAX_STRIP)
+                    len = AA_MAX_STRIP;
+                if (level >= 3 && len * 2 > AA_MAX_STRIP)
+                    len = AA_MAX_STRIP / 2;
+                if (len < 1)
+                    len = 1;
+                strip = level >= 3 ? len * 2 : len;
+
+                if (vrun >= hrun) {
+                    ex = w ? 1 : -1;        /* the empty side of the vertical run */
+                    ey = n ? -1 : 1;
+                    for (k = 0; k < strip; k++) {
+                        int cov = (k < len) ? AA_EDGE_COV : AA_OUTER_COV;
+                        aa_put(a, layer, color, erase, x + ex,
+                               y + ey + ey * k, cov, (k < len) ? 2 : 3);
+                    }
                 } else {
-                    hit = n || s || w || e;
-                }
-                if (!hit)
-                    continue;
-                m[(size_t)y * CP_W + x] = (uint8_t)mark;
-                if (erase) {
-                    canvas_erase_cov(&a->cv, layer, x, y, cov);
-                } else {
-                    cp_layer *L = &a->cv.l[layer];
-                    size_t i = (size_t)y * CP_W + x;
-                    uint16_t oc;
-                    uint8_t oa;
-                    canvas_over(color, cov, L->col[i], L->a[i], &oc, &oa);
-                    L->col[i] = oc;
-                    L->a[i] = oa;
+                    ey = n ? 1 : -1;        /* the empty side of the horizontal run */
+                    ex = w ? -1 : 1;
+                    for (k = 0; k < strip; k++) {
+                        int cov = (k < len) ? AA_EDGE_COV : AA_OUTER_COV;
+                        aa_put(a, layer, color, erase, x + ex + ex * k,
+                               y + ey, cov, (k < len) ? 2 : 3);
+                    }
                 }
             }
         }
     }
-#undef AA_AT
 }
 
 /* paint the coverage mask into the layer (used by the shape tool, whose
