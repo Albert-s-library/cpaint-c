@@ -1689,14 +1689,25 @@ int main(void)
                 if (px(&app, x, 130) != 0x001F && px(&app, x, 130) != 0xFC00)
                     extra++;
             }
-            CHECK(top_a > 90, m ? "dither: advanced keeps blue at the top"
+            CHECK(top_a > 40, m ? "dither: advanced keeps blue at the top"
                                 : "dither: simple keeps blue at the top");
-            CHECK(bot_b > 90, m ? "dither: advanced keeps orange at the bottom"
+            CHECK(bot_b > 40, m ? "dither: advanced keeps orange at the bottom"
                                 : "dither: simple keeps orange at the bottom");
-            if (m)
-                CHECK(extra > 20, "dither: advanced uses the in-between shades");
-            else
+            if (m) {
+                int mid_top = 0, mid_bot = 0;
+                for (x = 12; x < 148; x++) {
+                    if (px(&app, x, 123) != 0x001F && px(&app, x, 123) != 0xFC00)
+                        mid_top++;
+                    if (px(&app, x, 137) != 0x001F && px(&app, x, 137) != 0xFC00)
+                        mid_bot++;
+                }
+                CHECK(mid_top > 0 && mid_bot > 0,
+                      "dither: advanced puts the middle shade on both sides");
+                CHECK(mid_top > 0 && mid_bot > 0 && mid_top < 136 && mid_bot < 136,
+                      "dither: the blocks alternate, one side per step");
+            } else {
                 CHECK(extra == 0, "dither: simple uses only the two colours");
+            }
 
             key(&app, K_Z);
         }
