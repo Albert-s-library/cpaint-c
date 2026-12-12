@@ -1286,9 +1286,13 @@ int main(void)
         CHECK(ui_shape_hit(80, 130) == SHAPE_CIRCLE, "shape: CIRCLE button");
         CHECK(ui_shape_hit(230, 130) == SHAPE_RECT, "shape: RECT button");
         CHECK(ui_shape_hit(80, 190) == SHAPE_ELLIPSE, "shape: ELLIPSE button");
-        CHECK(ui_shape_hit(230, 190) == SHAPE_BEZIER, "shape: BEZIER button");
-        CHECK(ui_shape_hit(230, 260) == -1,
-              "shape: there is no seventh button any more");
+        CHECK(ui_shape_hit(230, 190) == SHAPE_DITHER_SIMPLE,
+              "shape: SIMPLE dither button");
+        CHECK(ui_shape_hit(80, 250) == SHAPE_DITHER_ADVANCED,
+              "shape: ADVANCED dither button");
+        CHECK(ui_shape_hit(230, 250) == SHAPE_BEZIER, "shape: BEZIER button");
+        CHECK(ui_shape_hit(230, 320) == -1,
+              "shape: eight buttons and not one more");
         CHECK(ui_shape_hit(160, 484) == SHAPE_HIT_CLOSE, "shape: close button");
         shot(&app, "10_shape.bmp");
 
@@ -1639,6 +1643,65 @@ int main(void)
         app.tool = TOOL_PENCIL;
         app.pal.cur = 0;
         app.pal.edit = 2;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
+    }
+
+    /* 34 - the two dither bands, at any angle */
+    {
+        int m, x, y;
+
+        for (m = 0; m < 2; m++) {
+            int top_a = 0, bot_b = 0, extra = 0;
+
+            canvas_clear(&app.cv, 0, 0x001F);        /* blue above   */
+            canvas_blank(&app.cv, 1);
+            app.cv.active = 0;
+            app.vis[0] = app.vis[1] = 1;
+            app.zoom = 2;
+            app.pan_x = app.pan_y = 0;
+            app.maps_dirty = 1;
+            app.sel_state = SEL_NONE;
+            app.tool = TOOL_PENCIL;
+            app.pal.cur = 0;
+            app.size = 1;
+            app.aa = 0;
+            app.undo.n = 0;
+            for (y = 140; y < CP_H; y++)              /* orange below */
+                for (x = 0; x < CP_W; x++)
+                    canvas_set(&app.cv, 0, x, y, 0xFC00);
+
+            app.shape = m ? SHAPE_DITHER_ADVANCED : SHAPE_DITHER_SIMPLE;
+            app.sp_n = 0;
+            tap(&app, 20, 240);       /* canvas (10,120): the length */
+            tap(&app, 300, 240);      /* canvas (150,120)            */
+            tap(&app, 300, 280);      /* canvas (150,140): the width */
+            CHECK(app.sp_n == 0 && app.undo.n == 1,
+                  m ? "dither: advanced band is one undo step"
+                    : "dither: simple band is one undo step");
+
+            for (x = 12; x < 148; x++) {
+                if (px(&app, x, 121) == 0x001F)
+                    top_a++;
+                if (px(&app, x, 139) == 0xFC00)
+                    bot_b++;
+                if (px(&app, x, 130) != 0x001F && px(&app, x, 130) != 0xFC00)
+                    extra++;
+            }
+            CHECK(top_a > 90, m ? "dither: advanced keeps blue at the top"
+                                : "dither: simple keeps blue at the top");
+            CHECK(bot_b > 90, m ? "dither: advanced keeps orange at the bottom"
+                                : "dither: simple keeps orange at the bottom");
+            if (m)
+                CHECK(extra > 20, "dither: advanced uses the in-between shades");
+            else
+                CHECK(extra == 0, "dither: simple uses only the two colours");
+
+            key(&app, K_Z);
+        }
+
+        app.shape = SHAPE_NONE;
         app.undo.n = 0;
         app.undo.nr = 0;
         app_invalidate_all(&app);

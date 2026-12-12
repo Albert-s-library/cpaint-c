@@ -1197,19 +1197,23 @@ static void ui_render_file(cp_app *a)
 
 /* ---------------------------------------------------------- shape picker */
 
-#define SH_ROW_Y0 62
-#define SH_ROW_H  62
-#define SH_CELL_H 54
+#define SH_ROW_Y0 58
+#define SH_ROW_H  56
+#define SH_CELL_H 48
 #define SH_COL_W  148
 #define SH_COL2_X 164
+#define SH_COL_X(i) ((i) ? SH_COL2_X : 8)
 
 static const char *SHAPE_NAMES[SHAPE_COUNT] = {
-    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE", "BEZIER"
+    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE",
+    "SIMPLE", "ADVANCED", "BEZIER"
 };
 
 static const char *SHAPE_SUB[SHAPE_COUNT] = {
-    "", "2 PTS", "2 PTS", "2 PTS", "3 PTS", "3 PTS", "PEN, N PTS"
+    "", "2 PTS", "2 PTS", "2 PTS", "3 PTS", "3 PTS",
+    "DITHER 3 PTS", "DITHER 3 PTS", "PEN, N PTS"
 };
+
 
 int ui_shape_hit(int x, int y)
 {
@@ -1220,7 +1224,7 @@ int ui_shape_hit(int x, int y)
     if (y < SH_ROW_Y0 || x < 8)
         return -1;
     row = (y - SH_ROW_Y0) / SH_ROW_H;
-    if (row > 2 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
+    if (row > 3 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
         return -1;
     if (x >= SH_COL2_X) {
         if (x >= SH_COL2_X + SH_COL_W)
@@ -1255,8 +1259,11 @@ static void ui_render_shape(cp_app *a)
         "2 TAPS: CENTRE, EDGE",
         "3 TAPS: ONE EDGE, THEN WIDTH",
         "3 TAPS: MAJOR AXIS, THEN WIDTH",
+        "2X2 GRID, TWO COLOURS",
+        "8X8 GRID, FOUR COLOURS",
         "AS MANY TAPS AS YOU LIKE, DONE ENDS IT"
     };
+
     uint16_t *fb = plat_fb();
     int s;
 
@@ -1266,20 +1273,22 @@ static void ui_render_shape(cp_app *a)
 
     for (s = SHAPE_LINE; s < SHAPE_COUNT; s++) {
         int idx = s - SHAPE_LINE;
-        int col = idx & 1, row = idx >> 1;
-        int x = col ? SH_COL2_X : 8;
+        int col = idx % 2, row = idx / 2;
+        int x = SH_COL_X(col);
         int y = SH_ROW_Y0 + row * SH_ROW_H;
         shape_button(fb, x, y, SH_COL_W, SH_CELL_H, s, a->shape == s);
     }
 
     for (s = SHAPE_LINE; s < SHAPE_COUNT; s++) {
-        int y = 312 + (s - SHAPE_LINE) * 12;
+        int y = 292 + (s - SHAPE_LINE) * 12;
         ui_text5(fb, 10, y, SHAPE_NAMES[s], UI_DIM, 1);
-        ui_text5(fb, 80, y, HELP[s], UI_DIM, 1);
+        ui_text5(fb, 90, y, HELP[s], UI_DIM, 1);
     }
+    ui_text5(fb, 10, 396, "DITHER: 3 TAPS, LENGTH THEN WIDTH, READ FROM BOTH", UI_DIM, 1);
+    ui_text5(fb, 10, 408, "SIDES, STRIP BY STRIP, AT ANY ANGLE", UI_DIM, 1);
     ui_text5(fb, 10, 424, "BEZIER: TAP A POINT, DRAG TO PULL ITS HANDLES,", UI_DIM, 1);
-    ui_text5(fb, 10, 436, "TAP A POINT AGAIN TO MOVE IT, TAP A HANDLE TO", UI_DIM, 1);
-    ui_text5(fb, 10, 448, "TURN IT. THE BAR HAS UNDO PT AND DONE", UI_DIM, 1);
+    ui_text5(fb, 10, 436, "TAP A POINT TO MOVE IT, TAP A HANDLE TO TURN IT.", UI_DIM, 1);
+    ui_text5(fb, 10, 448, "THE BAR BELOW THE CANVAS HAS UNDO PT AND DONE", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_BTN);
     ui_frame(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_FG);

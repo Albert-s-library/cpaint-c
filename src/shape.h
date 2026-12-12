@@ -15,7 +15,9 @@ enum {
     SHAPE_CIRCLE,
     SHAPE_RECT,
     SHAPE_ELLIPSE,
-    SHAPE_BEZIER,               /* pen tool: unlimited anchors and handles */
+    SHAPE_DITHER_SIMPLE,        /* 2x2 grid, two colours                    */
+    SHAPE_DITHER_ADVANCED,      /* 8x8 grid, four colour layers             */
+    SHAPE_BEZIER,               /* pen tool: unlimited anchors and handles  */
     SHAPE_COUNT
 };
 
