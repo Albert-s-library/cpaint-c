@@ -1742,6 +1742,57 @@ int main(void)
         app_invalidate_all(&app);
     }
 
+    /* 35 - a sharp bend is not clipped: the curve bulges past the box that
+     * anchors + outgoing handles alone would give it */
+    {
+        int x, y, maxx = 0, bulge = 0;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.tool = TOOL_PENCIL;
+        app.pal.cur = 0;
+        app.size = 1;
+        app.aa = 0;
+        app.undo.n = 0;
+
+        /* the second point's handle points right, so its incoming control
+         * point sits far to the LEFT: the curve bulges out to x = 52 while the
+         * anchors and their outgoing handles only reach x = 60 */
+        app.shape = SHAPE_BEZIER;
+        app.bz_n = 2;
+        app.bz_x[0] = 60;  app.bz_y[0] = 60;
+        app.bz_hx[0] = 0;  app.bz_hy[0] = 0;
+        app.bz_x[1] = 120; app.bz_y[1] = 100;
+        app.bz_hx[1] = 100; app.bz_hy[1] = -40;
+        app.bz_last = 1;
+        CHECK(app_shape_bezier_finish(&app) == 1, "pen: a bent path draws");
+        CHECK(app.shape == SHAPE_NONE, "pen: and leaves the tool");
+
+        for (y = 0; y < CP_H; y++)
+            for (x = 0; x < CP_W; x++)
+                if (px(&app, x, y) == 0x0000) {
+                    if (x > maxx)
+                        maxx = x;
+                    if (x < 57 && y > 88 && y < 102)
+                        bulge = 1;
+                }
+        CHECK(maxx >= 110, "pen: the path reaches the last anchor");
+        CHECK(bulge, "pen: the bulge of the bend is not clipped");
+
+        key(&app, K_Z);
+        app.shape = SHAPE_NONE;
+        app.bz_n = 0;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
+    }
+
     app_dispose(&app);
 
     printf("\n%d checks, %d failures\n", checks, failures);

@@ -858,9 +858,17 @@ static void bez_segment(cp_app *a, int i, int color, int erase, int layer)
     int c2x = x1 - a->bz_hx[i + 1], c2y = y1 - a->bz_hy[i + 1];
     int px = x0, py = y0, k, steps;
 
-    steps = 8 + (abs(x1 - x0) + abs(y1 - y0)) / 3;
-    if (steps > 48)
-        steps = 48;
+    /* sample by the length of the control polygon, not the chord: a tight
+     * bend has a long arc over a short distance, and sampling it by the chord
+     * cuts the corner and makes the curve look chopped off */
+    steps = (abs(c1x - x0) + abs(c1y - y0) +
+             abs(c2x - c1x) + abs(c2y - c1y) +
+             abs(x1 - c2x) + abs(y1 - c2y)) / 3;
+    steps += 4;
+    if (steps < 8)
+        steps = 8;
+    if (steps > 160)
+        steps = 160;
     for (k = 1; k <= steps; k++) {
         int t = k * 256 / steps;                 /* 0..256 */
         int nx = bez_point(x0, c1x, c2x, x1, t);
@@ -955,9 +963,15 @@ int app_shape_bezier_finish(cp_app *a)
         return 0;
     }
 
+    /* The cubic stays inside the hull of its four control points, and each
+     * anchor is used twice: as the outgoing handle (+h) of one segment and as
+     * the incoming handle (-h) of the previous one.  Both have to be in the
+     * box, otherwise a sharp bend bulges outside it and the flush clips the
+     * curve, which is what made bent segments come out short. */
     for (i = 0; i < a->bz_n; i++) {
         int ax = a->bz_x[i], ay = a->bz_y[i];
         int hx = ax + a->bz_hx[i], hy = ay + a->bz_hy[i];
+        int gx = ax - a->bz_hx[i], gy = ay - a->bz_hy[i];
         if (i == 0) {
             x0 = x1 = ax;
             y0 = y1 = ay;
@@ -970,6 +984,10 @@ int app_shape_bezier_finish(cp_app *a)
         if (hy < y0) y0 = hy;
         if (hx > x1) x1 = hx;
         if (hy > y1) y1 = hy;
+        if (gx < x0) x0 = gx;
+        if (gy < y0) y0 = gy;
+        if (gx > x1) x1 = gx;
+        if (gy > y1) y1 = gy;
     }
     x0 -= a->size + 2;
     y0 -= a->size + 2;
