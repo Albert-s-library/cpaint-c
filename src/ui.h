@@ -58,6 +58,8 @@ int  ui_file_hit(const cp_app *a, int x, int y, int *ch);
 int  ui_shape_hit(int x, int y);      /* SHAPE_* or SHAPE_HIT_CLOSE, -1 */
 int  ui_menu_hit(const cp_app *a, int x, int y);   /* MI_* */
 int  ui_sel_hit(int x, int y);                     /* SB_* */
+/* the shape tool bar: 0 = undo point, 1 = done, -1 = miss */
+int  ui_sbar_hit(int x, int y);
 int  ui_box_hit(const cp_app *a, int x, int y);    /* the MENU box on the canvas */
 void ui_box_rect(const cp_app *a, int *x0, int *y0, int *x1, int *y1);
 int  ui_menu_bottom(void);          /* first row below the menu's last widget */

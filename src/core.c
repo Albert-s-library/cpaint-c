@@ -780,6 +780,25 @@ int palette_is_user(const cp_palette *p, int slot)
     return slot >= PAL_FIXED && slot < CP_COLOR_SLOTS;
 }
 
+/* index of the slot that already holds this colour, or -1 */
+int palette_find(const cp_palette *p, uint16_t color, int alpha)
+{
+    int i, start = p->cur;
+
+    (void)start;
+    for (i = 0; i < CP_COLOR_SLOTS; i++) {
+        const cp_color *c = &p->slot[i];
+        if (alpha == 0) {
+            if (c->a == 0)
+                return i;
+            continue;
+        }
+        if (c->a == ALPHA_OPAQUE && c->col == color)
+            return i;
+    }
+    return -1;
+}
+
 void palette_select(cp_palette *p, int slot)
 {
     if (slot < 0 || slot >= CP_COLOR_SLOTS)   /* the last bar cell is the shape button */

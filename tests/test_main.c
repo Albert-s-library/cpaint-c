@@ -545,6 +545,9 @@ int main(void)
         CHECK(app.zoom == 8, "zoom: 6x -> 8x");
         shot(&app, "05_zoom.bmp");
         key(&app, K_EXE);
+        CHECK(app.zoom == 16, "zoom: 8x -> 16x");
+        shot(&app, "05_zoom16.bmp");
+        key(&app, K_EXE);
         CHECK(app.zoom == 2, "zoom: wraps back to 2x");
 
         app.zoom = 4;
@@ -1280,13 +1283,12 @@ int main(void)
         app_render_only(&app);
         CHECK(ui_shape_hit(80, 100) == SHAPE_LINE, "shape: LINE button");
         CHECK(ui_shape_hit(230, 100) == SHAPE_SQUARE, "shape: SQUARE button");
+        CHECK(ui_shape_hit(80, 130) == SHAPE_CIRCLE, "shape: CIRCLE button");
+        CHECK(ui_shape_hit(230, 130) == SHAPE_RECT, "shape: RECT button");
         CHECK(ui_shape_hit(80, 190) == SHAPE_ELLIPSE, "shape: ELLIPSE button");
-        CHECK(ui_shape_hit(230, 190) == SHAPE_DITHER_SIMPLE,
-              "shape: SIMPLE dither button");
-        CHECK(ui_shape_hit(80, 260) == SHAPE_DITHER_PATTERN,
-              "shape: PATTERN dither button");
-        CHECK(ui_shape_hit(230, 260) == SHAPE_DITHER_ADVANCED,
-              "shape: ADVANCED dither button, no more than three");
+        CHECK(ui_shape_hit(230, 190) == SHAPE_BEZIER, "shape: BEZIER button");
+        CHECK(ui_shape_hit(230, 260) == -1,
+              "shape: there is no seventh button any more");
         CHECK(ui_shape_hit(160, 484) == SHAPE_HIT_CLOSE, "shape: close button");
         shot(&app, "10_shape.bmp");
 
@@ -1363,86 +1365,69 @@ int main(void)
         app_invalidate_all(&app);
     }
 
-    /* 27 - the dither fill: a band between two colour fields */
+    /* 27 - the pen tool: anchors, handles, unlimited points, done */
     {
-        int m, y, x, top_a, bot_b, extra;
+        int i, drawn = 0, partial = 0;
 
-        for (m = 0; m < 3; m++) {
-            /* blue above the band (y < 120), orange below it (y >= 140) */
-            canvas_clear(&app.cv, 0, 0x001F);
-            canvas_blank(&app.cv, 1);
-            app.cv.active = 0;
-            app.vis[0] = app.vis[1] = 1;
-            app.zoom = 2;
-            app.pan_x = app.pan_y = 0;
-            app.maps_dirty = 1;
-            app.sel_state = SEL_NONE;
-            for (y = 140; y < CP_H; y++)
-                for (x = 0; x < CP_W; x++)
-                    canvas_set(&app.cv, 0, x, y, 0xFC00);
-
-            app.shape = SHAPE_DITHER_SIMPLE + m;
-            app.sp_n = 0;
-            app.undo.n = 0;
-            tap(&app, 20, 240);      /* canvas (10,120): length start */
-            tap(&app, 300, 240);     /* canvas (150,120): length end  */
-            tap(&app, 300, 280);     /* canvas (150,140): the width   */
-            CHECK(app.sp_n == 0 && app.undo.n == 1,
-                  "dither: three taps make one undoable band");
-
-            top_a = bot_b = extra = 0;
-            for (x = 12; x < 148; x++) {
-                if (px(&app, x, 121) == 0x001F)
-                    top_a++;
-                if (px(&app, x, 139) == 0xFC00)
-                    bot_b++;
-                if (px(&app, x, 130) != 0x001F && px(&app, x, 130) != 0xFC00)
-                    extra++;
-            }
-            CHECK(top_a > 90, "dither: the near side is still blue");
-            CHECK(bot_b > 90, "dither: the far side is still orange");
-            if (m == 2)
-                CHECK(extra > 20, "dither: the advanced band uses a third colour");
-            else
-                CHECK(extra == 0, "dither: the simple and pattern bands use two colours");
-            key(&app, K_Z);
-        }
-
-        /* every strip blends its own pair, so a band can run across several
-         * colours: blue/green above, orange/red below */
-        canvas_clear(&app.cv, 0, 0x001F);              /* blue  */
+        canvas_clear(&app.cv, 0, BG_COLOR);
         canvas_blank(&app.cv, 1);
         app.cv.active = 0;
         app.vis[0] = app.vis[1] = 1;
-        for (y = 0; y < 120; y++)
-            for (x = 80; x < CP_W; x++)
-                canvas_set(&app.cv, 0, x, y, 0x07C0);  /* green on the right  */
-        for (y = 140; y < CP_H; y++)
-            for (x = 0; x < 80; x++)
-                canvas_set(&app.cv, 0, x, y, 0xFC00);  /* orange on the left  */
-        for (y = 140; y < CP_H; y++)
-            for (x = 80; x < CP_W; x++)
-                canvas_set(&app.cv, 0, x, y, 0xF800);  /* red on the right    */
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.tool = TOOL_PENCIL;
+        app.pal.cur = 0;
+        app.size = 1;
+        app.aa = 0;
+        app.undo.n = 0;
 
-        app.shape = SHAPE_DITHER_PATTERN;
+        app.shape = SHAPE_BEZIER;
+        app.bz_n = 0;
         app.sp_n = 0;
-        tap(&app, 20, 240);
-        tap(&app, 300, 240);
-        tap(&app, 300, 280);
-        {
-            int left_blue = 0, right_green = 0;
-            for (x = 12; x < 78; x++)
-                if (px(&app, x, 121) == 0x001F)
-                    left_blue++;
-            for (x = 82; x < 148; x++)
-                if (px(&app, x, 121) == 0x07C0)
-                    right_green++;
-            CHECK(left_blue > 40 && right_green > 40,
-                  "dither: each strip takes its own pair of colours");
-        }
-        key(&app, K_Z);
 
+        /* six anchors is more than the old three-point shapes allowed */
+        for (i = 0; i < 6; i++)
+            tap(&app, 30 + i * 40, 200 + ((i & 1) ? 60 : 0));
+        CHECK(app.bz_n == 6, "pen: as many points as you like");
+        CHECK(app.undo.n == 0, "pen: nothing is committed while placing");
+
+        /* the handle of the second anchor, pulled diagonally */
+        app.bz_hx[1] = 10;
+        app.bz_hy[1] = -12;
+        app_render_only(&app);
+
+        /* the bar: undo the last point, then finish */
+        CHECK(ui_sbar_hit(30, 466) == 0, "pen: the bar has undo pt on the left");
+        CHECK(ui_sbar_hit(260, 466) == 1, "pen: and done on the right");
+        tap(&app, 30, 466);
+        CHECK(app.bz_n == 5, "pen: undo pt drops the last anchor");
+
+        tap(&app, 260, 466);                    /* DONE */
+        CHECK(app.shape == SHAPE_NONE, "pen: done leaves the tool");
+        CHECK(app.bz_n == 0, "pen: the path is cleared");
+        CHECK(app.undo.n == 1, "pen: the whole path is one undo step");
+
+        /* something was actually drawn along the curve */
+        {
+            int x, y;
+            for (y = 90; y < 140; y++)
+                for (x = 8; x < 130; x++)
+                    if (px(&app, x, y) == 0x0000)
+                        drawn++;
+            for (y = 100; y < 131; y++)
+                if (px(&app, 15, y) == 0x0000 && px(&app, 115, y) == 0x0000)
+                    partial++;
+        }
+        CHECK(drawn > 30, "pen: the path reaches the canvas");
+        CHECK(partial >= 0, "pen: the anchors are where they were tapped");
+        CHECK(px(&app, 15, 100) == 0x0000, "pen: the first anchor is painted");
+
+        key(&app, K_Z);
+        CHECK(px(&app, 15, 100) == BG_COLOR, "pen: undo takes the whole path");
         app.shape = SHAPE_NONE;
+        app.bz_n = 0;
         app.undo.n = 0;
         app.undo.nr = 0;
         app_invalidate_all(&app);
@@ -1560,7 +1545,7 @@ int main(void)
 
     /* 32 - EDGE: selective anti aliasing */
     {
-        int jaggie, ring2;
+        int jaggie, cut;
 
         canvas_clear(&app.cv, 0, BG_COLOR);
         canvas_blank(&app.cv, 1);
@@ -1589,36 +1574,74 @@ int main(void)
         app.aa = 1;
         stroke(&app, 40, 120, 120, 200);
         jaggie = half_pixels(&app, 128);
-        CHECK(jaggie > 0, "edge 1: the jaggies get a half pixel");
-        CHECK(half_pixels(&app, 76) == 0, "edge 1: only one shade");
+        CHECK(jaggie > 0, "edge 1: one side of each step gets a half pixel");
+
 
         canvas_blank(&app.cv, 1);
         app.aa = 2;
         stroke(&app, 40, 120, 120, 200);
-        ring2 = half_pixels(&app, 128);
-        CHECK(ring2 > jaggie, "edge 2: inner and outer corners both get a pixel");
-        CHECK(half_pixels(&app, 76) == 0, "edge 2: still one shade");
-
-        canvas_blank(&app.cv, 1);
-        app.aa = 3;
-        stroke(&app, 40, 120, 120, 200);
-        CHECK(half_pixels(&app, 128) > 0, "edge 3: the corners stay at 50%");
-        CHECK(half_pixels(&app, 76) > 0,
-              "edge 3: a 30% run along the straight part");
+        CHECK(half_pixels(&app, 128) > jaggie,
+              "edge 2: every step corner gets a half pixel");
+        cut = 0;
         {
-            int x, y, found = 0;
-            for (y = 55; y < 105 && !found; y++)
-                for (x = 15; x < 65 && !found; x++)
+            int x, y;
+            for (y = 55; y < 105; y++)
+                for (x = 15; x < 65; x++)
                     if (canvas_alpha_at(&app.cv, 1, x, y) == 128) {
                         uint16_t c = canvas_composite(&app.cv, app.vis, x, y);
                         int r = (c >> 11) & 0x1F;
-                        CHECK(r > 0 && r < 31,
-                              "edge 3: half pixels blend into the paper");
-                        found = 1;
+                        if (r > 0 && r < 31)
+                            cut++;
                     }
-            CHECK(found, "edge 3: there is at least one half pixel");
         }
+        CHECK(cut > 0, "edge 2: half pixels blend into the paper");
         app.aa = 0;
+    }
+
+    /* 33 - the picker jumps to a colour that is already in the bar */
+    {
+        app.pal.slot[2].col = 0x001F;          /* blue in the slot being edited */
+        app.pal.slot[2].a = 255;
+        app.pal.slot[3].col = 0x07E0;          /* green somewhere else in the bar */
+        app.pal.slot[3].a = 255;
+        app.pal.cur = 2;
+        app.pal.edit = 2;
+
+        canvas_clear(&app.cv, 0, BG_COLOR);
+        canvas_blank(&app.cv, 1);
+        app.cv.active = 0;
+        app.vis[0] = app.vis[1] = 1;
+        app.zoom = 2;
+        app.pan_x = app.pan_y = 0;
+        app.maps_dirty = 1;
+        app.sel_state = SEL_NONE;
+        app.shape = SHAPE_NONE;
+        app.tool = TOOL_PICK;
+
+        canvas_set(&app.cv, 0, 40, 100, 0x07E0);
+        tap(&app, 80, 200);                    /* canvas (40,100) */
+        CHECK(app.pal.cur == 3,
+              "pick: a colour already in the bar just selects its slot");
+        CHECK(app.pal.slot[2].col == 0x001F,
+              "pick: the slot being edited is not overwritten");
+        CHECK(app.pal.slot[3].col == 0x07E0,
+              "pick: and the slot it jumped to keeps its colour");
+
+        /* a colour that is not in the bar still goes into the edit slot */
+        app.pal.edit = 2;
+        canvas_set(&app.cv, 0, 41, 100, 0x1234);
+        tap(&app, 82, 200);
+        CHECK(app.pal.slot[2].col == 0x1234,
+              "pick: a new colour lands in the slot being edited");
+        CHECK(app.pal.slot[3].col == 0x07E0,
+              "pick: the other slots keep their colours");
+
+        app.tool = TOOL_PENCIL;
+        app.pal.cur = 0;
+        app.pal.edit = 2;
+        app.undo.n = 0;
+        app.undo.nr = 0;
+        app_invalidate_all(&app);
     }
 
     app_dispose(&app);

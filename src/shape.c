@@ -49,8 +49,8 @@ int shape_points(int shape)
 {
     if (shape == SHAPE_RECT || shape == SHAPE_ELLIPSE)
         return 3;
-    if (shape >= SHAPE_DITHER_SIMPLE && shape < SHAPE_COUNT)
-        return 3;                    /* the length ends, then the width */
+    if (shape == SHAPE_BEZIER)
+        return 2;                    /* two anchors make a line, more curve */
     return 2;
 }
 
@@ -135,7 +135,7 @@ void shape_bbox(int shape, const int *xs, const int *ys, int n, int pad,
         hh = (int)(((long)a * st + (long)b * ct) >> 15) + 1;
         bx0 = cx - hw; by0 = cy - hh;
         bx1 = cx + hw; by1 = cy + hh;
-    } else if ((shape == SHAPE_RECT || shape >= SHAPE_DITHER_SIMPLE) && n >= 3) {
+    } else if (shape == SHAPE_RECT && n >= 3) {
         int cx[4], cy[4];
         if (rect_corners(xs, ys, cx, cy)) {
             bx0 = cx[0]; by0 = cy[0]; bx1 = cx[0]; by1 = cy[0];
@@ -190,212 +190,13 @@ static void draw_arc(cp_canvas *c, int layer, uint16_t color, int erase,
     }
 }
 
-/* -------------------------------------------------------------- dither */
-
-/* ordered thresholds, the "pattern" dither of the pixel art world */
-static const uint8_t BAYER2[4] = { 0, 2, 3, 1 };
-static const uint8_t BAYER8[64] = {
-     0, 32,  8, 40,  2, 34, 10, 42,
-    48, 16, 56, 24, 50, 18, 58, 26,
-    12, 44,  4, 36, 14, 46,  6, 38,
-    60, 28, 52, 20, 62, 30, 54, 22,
-     3, 35, 11, 43,  1, 33,  9, 41,
-    51, 19, 59, 27, 49, 17, 57, 25,
-    15, 47,  7, 39, 13, 45,  5, 37,
-    63, 31, 55, 23, 61, 29, 53, 21
-};
-
-/* Clustered dot matrix (the classic 4x4 halftone screen): the levels of this
- * matrix are not a chessboard but a dot that grows into a cross and then
- * closes up, which is the "dots and plus signs" pattern pixel artists use for
- * a gradient.  Rows are shifted by two every other row (a 45 degree screen),
- * so the clusters sit on a diagonal lattice instead of a square grid: regular,
- * but not obviously tiled. */
-static const uint8_t CLUSTER4[16] = {
-    12,  5,  6, 13,
-     4,  0,  1,  7,
-    11,  3,  2,  8,
-    15, 10,  9, 14
-};
-
-/* Threshold for the clustered dot screen.  The matrix alone gives a perfectly
- * mechanical grid; a small stable offset per cell (the same for every pixel of
- * that cell, so it never sparks) loosens the lattice into the scattered dots
- * and plus signs of the reference pattern, while the screen keeps the ramp
- * ordered. */
-static int cluster_thr(int x, int y)
-{
-    int yy = y & 3;
-    int xx = (x + ((y >> 1) & 1) * 2) & 3;
-    unsigned h = (unsigned)((x >> 2) * 73856093) ^ (unsigned)((y >> 3) * 19349663);
-    int t;
-
-    h ^= h >> 13;
-    t = CLUSTER4[yy * 4 + xx] * 4 + (int)(h & 7u) * 2 - 7;
-    if (t < 0)
-        t = 0;
-    if (t > 60)
-        t = 60;
-    return t;
-}
-
-static uint16_t lerp565(uint16_t a, uint16_t b, int t)   /* t: 0..256 */
-{
-    int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
-    int br = (b >> 11) & 0x1F, bg = (b >> 5) & 0x3F, bb = b & 0x1F;
-    int r = ar + ((br - ar) * t) / 256;
-    int g = ag + ((bg - ag) * t) / 256;
-    int bl = ab + ((bb - ab) * t) / 256;
-
-    if (r < 0)
-        r = 0;
-    if (r > 31)
-        r = 31;
-    if (g < 0)
-        g = 0;
-    if (g > 63)
-        g = 63;
-    if (bl < 0)
-        bl = 0;
-    if (bl > 31)
-        bl = 31;
-    return (uint16_t)((r << 11) | (g << 5) | bl);
-}
-
-/* Dither band between two colour areas.
- *
- * The first two taps are the length of the band, the third one its width, so
- * the band can be dropped in at any angle.  Across the width each strip is
- * blended from the colour just above the band to the colour just below it;
- * because the pair is read per strip, a band over several colours blends each
- * strip with its own pair instead of forcing one transition on everything.
- *
- * mode 0 SIMPLE    2x2 ordered, two colours
- * mode 1 PATTERN   random threshold (scattered), two colours
- * mode 2 ADVANCED  8x8 ordered with a mid colour: three layers, tight ramp
- */
-static void dither_fill(cp_canvas *c, const int *vis, int layer,
-                        const int *xs, const int *ys, int mode)
-{
-    int cx[4], cy[4];
-    int vx, vy, hx, hy, vv, hh2, hlen, wn, i, x, y;
-    int minx, miny, maxx, maxy;
-    static uint16_t ta[CP_W + 1], tb[CP_W + 1];
-    int uhx = 0, uhy = 0;
-
-    if (!rect_corners(xs, ys, cx, cy))
-        return;
-
-    vx = cx[1] - cx[0];
-    vy = cy[1] - cy[0];                  /* length axis  */
-    hx = cx[3] - cx[0];
-    hy = cy[3] - cy[0];                  /* width axis   */
-    vv = vx * vx + vy * vy;
-    hh2 = hx * hx + hy * hy;
-    if (vv <= 0 || hh2 <= 0)
-        return;
-
-    hlen = (int)isqrt_u32((unsigned long)hh2);
-    if (hlen < 1)
-        return;
-    uhx = hx / hlen;
-    uhy = hy / hlen;
-    if (uhx == 0 && uhy == 0)
-        uhy = 1;
-
-    wn = (int)isqrt_u32((unsigned long)vv);    /* one strip per pixel across */
-    if (wn < 1)
-        wn = 1;
-    if (wn > CP_W)
-        wn = CP_W;
-
-    /* one colour pair per strip, read before anything is overwritten */
-    for (i = 0; i <= wn; i++) {
-        int ox = vx * i / wn;
-        int oy = vy * i / wn;
-        int ax = cx[0] + ox - 2 * uhx;         /* just above the band */
-        int ay = cy[0] + oy - 2 * uhy;
-        int bx = cx[3] + ox + 2 * uhx;         /* just below the band */
-        int by = cy[3] + oy + 2 * uhy;
-
-        if (ax < 0) ax = 0;
-        if (ax >= CP_W) ax = CP_W - 1;
-        if (ay < 0) ay = 0;
-        if (ay >= CP_H) ay = CP_H - 1;
-        if (bx < 0) bx = 0;
-        if (bx >= CP_W) bx = CP_W - 1;
-        if (by < 0) by = 0;
-        if (by >= CP_H) by = CP_H - 1;
-        ta[i] = canvas_composite(c, vis, ax, ay);
-        tb[i] = canvas_composite(c, vis, bx, by);
-    }
-
-    minx = maxx = cx[0];
-    miny = maxy = cy[0];
-    for (i = 1; i < 4; i++) {
-        if (cx[i] < minx) minx = cx[i];
-        if (cx[i] > maxx) maxx = cx[i];
-        if (cy[i] < miny) miny = cy[i];
-        if (cy[i] > maxy) maxy = cy[i];
-    }
-    if (minx < 0) minx = 0;
-    if (miny < 0) miny = 0;
-    if (maxx > CP_W - 1) maxx = CP_W - 1;
-    if (maxy > CP_H - 1) maxy = CP_H - 1;
-
-    for (y = miny; y <= maxy; y++) {
-        for (x = minx; x <= maxx; x++) {
-            int dx = x - cx[0], dy = y - cy[0];
-            int strip = (dx * vx + dy * vy) * 256 / vv;      /* along  */
-            int w = (dx * hx + dy * hy) * 256 / hh2;         /* across */
-            uint16_t ca, cb, col;
-            int si;
-
-            if (strip < 0 || strip > 256 || w < 0 || w > 256)
-                continue;
-            si = strip * wn / 256;
-            if (si > wn)
-                si = wn;
-            ca = ta[si];
-            cb = tb[si];
-
-            if (mode == 2) {
-                /* four colour layers (A, 1/3, 2/3, B) picked with an 8x8
-                 * matrix: three in between steps, tightly spaced */
-                int x3 = w * 3;
-                int base = x3 / 256;
-                int frac = x3 & 255;
-                int thr = BAYER8[(y & 7) * 8 + (x & 7)] * 4;
-                int lvl = base + (frac > thr ? 1 : 0);
-
-                if (lvl < 0)
-                    lvl = 0;
-                if (lvl > 3)
-                    lvl = 3;
-                col = lerp565(ca, cb, lvl * 256 / 3);
-            } else if (mode == 1) {
-                /* clustered dot: a dot that grows into a cross, on a 45
-                 * degree lattice - regular, but with the scattered dot/plus
-                 * look of the reference pattern dither, not white noise */
-                int t = (w * 61) / 256;                  /* 0..60 */
-                col = (t > cluster_thr(x, y)) ? cb : ca;
-            } else {
-                /* 2x2 grid, two colours: the coarse retro pattern */
-                int m = BAYER2[(y & 1) * 2 + (x & 1)] * 16;   /* 0..48 */
-                col = (((w * 64) + 32) / 256 > m) ? cb : ca;
-            }
-            canvas_set(c, layer, x, y, col);
-        }
-
-    }
-}
-
 void shape_draw(int shape, cp_canvas *c, int layer, const int *vis,
                 uint16_t color, int erase, const int *xs, const int *ys,
                 int n, int size)
 {
     int i;
 
+    (void)vis;                       /* the dither shapes are gone */
     if (n < shape_points(shape))
         return;
 
@@ -444,12 +245,6 @@ void shape_draw(int shape, cp_canvas *c, int layer, const int *vis,
         draw_arc(c, layer, color, erase, cx, cy, a, b, ct, st, size);
         break;
     }
-
-    case SHAPE_DITHER_SIMPLE:
-    case SHAPE_DITHER_PATTERN:
-    case SHAPE_DITHER_ADVANCED:
-        dither_fill(c, vis, layer, xs, ys, shape - SHAPE_DITHER_SIMPLE);
-        break;
 
     default:
         break;

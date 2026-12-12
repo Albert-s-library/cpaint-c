@@ -262,7 +262,7 @@ static int slider_value_range(int which, int *lo, int *hi)
     case BR_SPACING: *lo = 1; *hi = 16; break;
     case BR_OPACITY: *lo = 0; *hi = 100; break;
     case BR_FLOW:    *lo = 0; *hi = 100; break;
-    case BR_EDGE:    *lo = 0; *hi = 3; break;
+    case BR_EDGE:    *lo = 0; *hi = 2; break;
     default: return 0;
     }
     return 1;
@@ -300,6 +300,41 @@ int ui_sel_hit(int x, int y)
     if (i < 0 || i >= SELBAR_ACTIONS)
         return SB_NONE;
     return SB_MOVE + i;
+}
+
+/* the small bar under the canvas while a shape tool is active: two buttons,
+ * undo the last point and finish */
+#define SHBAR_BUTTONS 2
+#define SHBTN_W (SCREEN_W / SHBAR_BUTTONS)
+
+int ui_sbar_hit(int x, int y)
+{
+    if (y < SELBAR_Y || y >= SELBAR_Y + SELBAR_H || x < 0)
+        return -1;
+    {
+        int i = x / SHBTN_W;
+        if (i < 0 || i >= SHBAR_BUTTONS)
+            return -1;
+        return i;
+    }
+}
+
+static const char *SHBAR_LABELS[SHBAR_BUTTONS] = { "UNDO PT", "DONE" };
+
+static void draw_shape_bar(cp_app *a, uint16_t *fb)
+{
+    int i;
+    if (a->shape == SHAPE_NONE)
+        return;
+    ui_fill(fb, 0, SELBAR_Y, SCREEN_W, SELBAR_H, UI_BG2);
+    ui_fill(fb, 0, SELBAR_Y, SCREEN_W, 1, UI_FG);
+    for (i = 0; i < SHBAR_BUTTONS; i++) {
+        int x = i * SHBTN_W;
+        ui_fill(fb, x + 1, SELBAR_Y + 2, SHBTN_W - 2, SELBAR_H - 4, UI_BG);
+        ui_frame(fb, x + 1, SELBAR_Y + 2, SHBTN_W - 2, SELBAR_H - 4, UI_DIM);
+        text5_center(fb, x, SELBAR_Y + 7, SHBTN_W, SHBAR_LABELS[i],
+                     (i == 1) ? UI_ON : UI_FG, 2);
+    }
 }
 
 /* the indicator box on the canvas, in whichever corner it was parked */
@@ -544,7 +579,7 @@ static void draw_bar(cp_app *a, uint16_t *fb)
  * redo steps are waiting.  The two small lines use the 5x7 UI font: the 3x5
  * pixel font squeezed to scale 1 is unreadable on a real calculator. */
 static const char *SHAPE_SHORT[SHAPE_COUNT] = {
-    "", "LINE", "SQR", "CIRC", "RECT", "ELLI"
+    "", "LINE", "SQR", "CIRC", "RECT", "ELLI", "PEN"
 };
 
 static void draw_menu_box(cp_app *a, uint16_t *fb)
@@ -562,7 +597,10 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
     ui_fill(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_BG2);
     ui_frame(fb, x, 2, UI_BOX_W, UI_BOX_H, UI_FG);
     ui_text(fb, x + 6, 5, "MENU", UI_FG, 2);
-    if (a->shape != SHAPE_NONE) {
+    if (a->shape == SHAPE_BEZIER) {
+        cp_fmt(shp, sizeof(shp), "PEN %d PTS", a->bz_n);
+        ui_text5(fb, x + 44, 7, shp, UI_ON, 1);
+    } else if (a->shape != SHAPE_NONE) {
         /* the shape tool is placing points: show which shape and how many */
         cp_fmt(shp, sizeof(shp), "%s %d/%d", SHAPE_SHORT[a->shape], a->sp_n,
                shape_points(a->shape));
@@ -574,17 +612,109 @@ static void draw_menu_box(cp_app *a, uint16_t *fb)
     ui_text5(fb, x + 6, 27, cnt, a->undo.nr > 0 ? UI_ACC : UI_DIM, 1);
 }
 
-/* taps that are waiting for the rest of the shape */
+/* where the middle of the tapped cell lands on screen */
+static void mark_screen(cp_app *a, int cx, int cy, int *sx, int *sy)
+{
+    ui_canvas_to_screen(a, cx, cy, sx, sy);
+    *sx += a->zoom / 2;
+    *sy += a->zoom / 2;
+}
+
+/* a plain 1 px line, clipped to the rectangle being drawn */
+static void ui_line(uint16_t *fb, int xa, int ya, int xb, int yb, uint16_t col,
+                    int x0, int y0, int x1, int y1)
+{
+    int dx = xb - xa, dy = yb - ya;
+    int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    int err, e2;
+
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    err = dx - dy;
+    for (;;) {
+        if (xa >= x0 && xa < x1 && ya >= y0 && ya < y1 && xa >= 0 && xa < SCREEN_W)
+            fb[(size_t)ya * SCREEN_W + xa] = col;
+        if (xa == xb && ya == yb)
+            break;
+        e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; xa += sx; }
+        if (e2 < dx)  { err += dx; ya += sy; }
+    }
+}
+
+/* one cubic at t (0..256), de Casteljau: the weight form overflows long */
+static int curve_at(int p0, int c1, int c2, int p3, int t)
+{
+    int a = p0 + ((c1 - p0) * t >> 8);
+    int b = c1 + ((c2 - c1) * t >> 8);
+    int c = c2 + ((p3 - c2) * t >> 8);
+    int d = a + ((b - a) * t >> 8);
+    int e = b + ((c - b) * t >> 8);
+
+    return d + ((e - d) * t >> 8);
+}
+
+/* one dot of the bezier preview */
+static void bez_dot(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1,
+                    int cx, int cy, uint16_t col)
+{
+    int sx, sy;
+
+    mark_screen(a, cx, cy, &sx, &sy);
+    if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1)
+        return;
+    ui_fill(fb, sx, sy, 1, 1, col);
+}
+
+/* taps that are waiting for the rest of the shape, plus the pen tool's
+ * anchors, handles and a dotted preview of the curve */
 static void draw_shape_marks(cp_app *a, uint16_t *fb, int x0, int y0, int x1, int y1)
 {
     int i;
 
-    if (a->shape == SHAPE_NONE || a->sp_n <= 0)
+    if (a->shape == SHAPE_NONE)
+        return;
+
+    if (a->shape == SHAPE_BEZIER) {
+        for (i = 0; i < a->bz_n; i++) {
+            int ax, ay, hx, hy, k;
+
+            mark_screen(a, a->bz_x[i], a->bz_y[i], &ax, &ay);
+            /* the handle line and its knob */
+            if (a->bz_hx[i] || a->bz_hy[i]) {
+                mark_screen(a, a->bz_x[i] + a->bz_hx[i],
+                            a->bz_y[i] + a->bz_hy[i], &hx, &hy);
+                ui_line(fb, ax, ay, hx, hy, UI_DIM, x0, y0, x1, y1);
+                ui_fill(fb, hx - 2, hy - 2, 5, 5, UI_DIM);
+                ui_fill(fb, hx - 1, hy - 1, 3, 3, UI_BG2);
+            }
+            /* the anchor */
+            ui_fill(fb, ax - 2, ay - 2, 5, 5, UI_ON);
+            /* the dotted curve to the next anchor */
+            if (i + 1 < a->bz_n) {
+                int x0c = a->bz_x[i], y0c = a->bz_y[i];
+                int x1c = a->bz_x[i + 1], y1c = a->bz_y[i + 1];
+                int c1x = x0c + a->bz_hx[i], c1y = y0c + a->bz_hy[i];
+                int c2x = x1c - a->bz_hx[i + 1], c2y = y1c - a->bz_hy[i + 1];
+
+                for (k = 1; k < 24; k += 1) {
+                    int t = k * 256 / 24;
+                    int px = curve_at(x0c, c1x, c2x, x1c, t);
+                    int py = curve_at(y0c, c1y, c2y, y1c, t);
+                    if (k & 1)
+                        bez_dot(a, fb, x0, y0, x1, y1, px, py, UI_ACC);
+                }
+            }
+        }
+        return;
+    }
+
+    if (a->sp_n <= 0)
         return;
     for (i = 0; i < a->sp_n; i++) {
         int sx, sy;
 
-        ui_canvas_to_screen(a, a->sp_x[i], a->sp_y[i], &sx, &sy);
+        mark_screen(a, a->sp_x[i], a->sp_y[i], &sx, &sy);
         if (sx + 5 < x0 || sx - 5 >= x1 || sy + 5 < y0 || sy - 5 >= y1)
             continue;
         ui_fill(fb, sx - 4, sy, 9, 1, UI_ACC);
@@ -1074,13 +1204,11 @@ static void ui_render_file(cp_app *a)
 #define SH_COL2_X 164
 
 static const char *SHAPE_NAMES[SHAPE_COUNT] = {
-    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE",
-    "SIMPLE", "PATTERN", "ADVANCED"
+    "", "LINE", "SQUARE", "CIRCLE", "RECT", "ELLIPSE", "BEZIER"
 };
 
 static const char *SHAPE_SUB[SHAPE_COUNT] = {
-    "", "2 PTS", "2 PTS", "2 PTS", "3 PTS", "3 PTS",
-    "DITHER 3 PTS", "DITHER 3 PTS", "DITHER 3 PTS"
+    "", "2 PTS", "2 PTS", "2 PTS", "3 PTS", "3 PTS", "PEN, N PTS"
 };
 
 int ui_shape_hit(int x, int y)
@@ -1092,7 +1220,7 @@ int ui_shape_hit(int x, int y)
     if (y < SH_ROW_Y0 || x < 8)
         return -1;
     row = (y - SH_ROW_Y0) / SH_ROW_H;
-    if (row > 3 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
+    if (row > 2 || ((y - SH_ROW_Y0) % SH_ROW_H) >= SH_CELL_H)
         return -1;
     if (x >= SH_COL2_X) {
         if (x >= SH_COL2_X + SH_COL_W)
@@ -1127,9 +1255,7 @@ static void ui_render_shape(cp_app *a)
         "2 TAPS: CENTRE, EDGE",
         "3 TAPS: ONE EDGE, THEN WIDTH",
         "3 TAPS: MAJOR AXIS, THEN WIDTH",
-        "DITHER, 2X2 GRID, 2 COLOURS",
-        "DITHER, DOTS AND CROSSES, 2 COLOURS",
-        "DITHER, 3 COLOURS, TIGHT RAMP"
+        "AS MANY TAPS AS YOU LIKE, DONE ENDS IT"
     };
     uint16_t *fb = plat_fb();
     int s;
@@ -1151,9 +1277,9 @@ static void ui_render_shape(cp_app *a)
         ui_text5(fb, 10, y, SHAPE_NAMES[s], UI_DIM, 1);
         ui_text5(fb, 80, y, HELP[s], UI_DIM, 1);
     }
-    ui_text5(fb, 10, 424, "DITHER: 3 TAPS, THE FIRST TWO ARE THE LENGTH", UI_DIM, 1);
-    ui_text5(fb, 10, 436, "THE THIRD IS THE WIDTH; THE COLOURS ARE READ", UI_DIM, 1);
-    ui_text5(fb, 10, 448, "FROM BOTH ENDS, STRIP BY STRIP", UI_DIM, 1);
+    ui_text5(fb, 10, 424, "BEZIER: TAP A POINT, DRAG TO PULL ITS HANDLES,", UI_DIM, 1);
+    ui_text5(fb, 10, 436, "TAP A POINT AGAIN TO MOVE IT, TAP A HANDLE TO", UI_DIM, 1);
+    ui_text5(fb, 10, 448, "TURN IT. THE BAR HAS UNDO PT AND DONE", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_BTN);
     ui_frame(fb, 8, CS_BTN_Y - 2, SCREEN_W - 16, CS_BTN_H, UI_FG);
@@ -1213,6 +1339,7 @@ void ui_render(cp_app *a)
     draw_sel_marker(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_shape_marks(a, fb, 0, 0, SCREEN_W, VIEW_H);
     draw_sel_bar(a, fb);
+    draw_shape_bar(a, fb);
     draw_menu_box(a, fb);
     draw_bar(a, fb);
     if (a->toast_on)

@@ -124,6 +124,7 @@ void undo_reset(cp_undo *u);            /* forget every step (new document) */
 void palette_reset(cp_palette *p);
 const cp_color *palette_cur(const cp_palette *p);
 void palette_select(cp_palette *p, int slot);
+int  palette_find(const cp_palette *p, uint16_t color, int alpha);
 void palette_store(cp_palette *p, uint16_t color, int alpha);  /* into edit slot */
 int  palette_is_user(const cp_palette *p, int slot);
 

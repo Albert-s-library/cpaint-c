@@ -10,7 +10,7 @@
 #include "fileio.h"
 #include "ui.h"
 
-static const int ZOOMS[] = {2, 3, 4, 6, 8};
+static const int ZOOMS[] = {2, 3, 4, 6, 8, 16};
 #define ZOOM_COUNT ((int)(sizeof(ZOOMS) / sizeof(ZOOMS[0])))
 
 /* anti alias pass and coverage flush: defined with the stroke engine, also
@@ -511,7 +511,7 @@ static void brush_set(cp_app *a, int which, int value)
     case BR_SPACING: a->spacing = clamp_int(value, 1, 16); break;
     case BR_OPACITY: a->opacity = clamp_int(value, 0, 100); break;
     case BR_FLOW:    a->flow = clamp_int(value, 0, 100); break;
-    case BR_EDGE:    a->aa = clamp_int(value, 0, 3); break;
+    case BR_EDGE:    a->aa = clamp_int(value, 0, 2); break;
     }
 }
 
@@ -780,6 +780,206 @@ static void shape_screen_event(cp_app *a, const cp_event *ev)
 }
 
 /* one tap of the shape tool: the last tap draws the outline */
+/* ------------------------------------------------------------ pen tool */
+
+/* nearest anchor within 
+ canvas pixels, or -1 */
+static int bez_find(const cp_app *a, int cx, int cy, int r)
+{
+    int i, best = -1, bd = r * r + 1;
+
+    for (i = 0; i < a->bz_n; i++) {
+        int dx = a->bz_x[i] - cx, dy = a->bz_y[i] - cy;
+        int d = dx * dx + dy * dy;
+        if (d < bd) {
+            bd = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* nearest handle end (anchor + handle) within 
+, or -1 */
+static int bez_find_handle(const cp_app *a, int cx, int cy, int r)
+{
+    int i, best = -1, bd = r * r + 1;
+
+    for (i = 0; i < a->bz_n; i++) {
+        int dx = a->bz_x[i] + a->bz_hx[i] - cx;
+        int dy = a->bz_y[i] + a->bz_hy[i] - cy;
+        int d = dx * dx + dy * dy;
+        if (d < bd) {
+            bd = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* one cubic at parameter t (0..256), de Casteljau so nothing overflows:
+ * the obvious w0..w3 weights overflow a 32 bit long on the calculator */
+static int bez_point(int p0, int c1, int c2, int p3, int t)
+{
+    int a = p0 + ((c1 - p0) * t >> 8);
+    int b = c1 + ((c2 - c1) * t >> 8);
+    int c = c2 + ((p3 - c2) * t >> 8);
+    int d = a + ((b - a) * t >> 8);
+    int e = b + ((c - b) * t >> 8);
+
+    return d + ((e - d) * t >> 8);
+}
+
+/* sample one cubic segment into the coverage mask */
+static void bez_segment(cp_app *a, int i, int color, int erase, int layer)
+{
+    int x0 = a->bz_x[i], y0 = a->bz_y[i];
+    int x1 = a->bz_x[i + 1], y1 = a->bz_y[i + 1];
+    int c1x = x0 + a->bz_hx[i], c1y = y0 + a->bz_hy[i];
+    int c2x = x1 - a->bz_hx[i + 1], c2y = y1 - a->bz_hy[i + 1];
+    int px = x0, py = y0, k, steps;
+
+    steps = 8 + (abs(x1 - x0) + abs(y1 - y0)) / 3;
+    if (steps > 48)
+        steps = 48;
+    for (k = 1; k <= steps; k++) {
+        int t = k * 256 / steps;                 /* 0..256 */
+        int nx = bez_point(x0, c1x, c2x, x1, t);
+        int ny = bez_point(y0, c1y, c2y, y1, t);
+
+        tool_line(&a->cv, layer, color, erase, px, py, nx, ny, a->size);
+        px = nx;
+        py = ny;
+    }
+}
+
+/* the tap that a bezier anchor or handle takes */
+static void bezier_event(cp_app *a, int cx, int cy, int phase)
+{
+    int hit;
+
+    if (phase == KEYDIR_DOWN) {
+        hit = bez_find_handle(a, cx, cy, 4);
+        if (hit >= 0) {                       /* grab a handle         */
+            a->bz_drag = hit;
+            a->bz_handle = 1;
+            return;
+        }
+        hit = bez_find(a, cx, cy, 4);
+        if (hit >= 0) {                       /* move an existing point */
+            a->bz_drag = hit;
+            a->bz_handle = 0;
+            return;
+        }
+        if (a->bz_n < CP_BEZ) {
+            int i = a->bz_n++;
+            a->bz_x[i] = clamp_int(cx, 0, CP_W - 1);
+            a->bz_y[i] = clamp_int(cy, 0, CP_H - 1);
+            a->bz_hx[i] = 0;
+            a->bz_hy[i] = 0;
+            a->bz_drag = i;
+            a->bz_handle = 1;                 /* dragging pulls the handle */
+            app_mark_full(a);
+        }
+        return;
+    }
+
+    if (phase == KEYDIR_HELD || phase == KEYDIR_UP) {
+        int i = a->bz_drag;
+
+        if (i < 0 || i >= a->bz_n) {
+            if (phase == KEYDIR_UP)
+                a->bz_drag = -1;
+            return;
+        }
+        if (a->bz_handle) {
+            int hx = cx - a->bz_x[i], hy = cy - a->bz_y[i];
+            if (hx * hx + hy * hy >= 16) {    /* a real pull, not a shaky tap */
+                a->bz_hx[i] = hx;
+                a->bz_hy[i] = hy;
+            }
+        } else {
+            a->bz_x[i] = clamp_int(cx, 0, CP_W - 1);
+            a->bz_y[i] = clamp_int(cy, 0, CP_H - 1);
+        }
+        if (phase == KEYDIR_UP) {
+            a->bz_drag = -1;
+            a->bz_handle = 0;
+        }
+        app_mark_full(a);
+    }
+}
+
+/* rasterise the whole path, once, as one undo step */
+void app_shape_bezier_finish(cp_app *a)
+{
+    int i, x0 = 0, y0 = 0, x1 = 0, y1 = 0, layer = a->cv.active;
+    uint16_t color = cur_col(a)->col;
+    int erase = (a->tool == TOOL_ERASER) || cur_transparent(a);
+
+    if (a->bz_n < 2 || !a->vis[layer])
+        return;
+
+    for (i = 0; i < a->bz_n; i++) {
+        int ax = a->bz_x[i], ay = a->bz_y[i];
+        int hx = ax + a->bz_hx[i], hy = ay + a->bz_hy[i];
+        if (i == 0) {
+            x0 = x1 = ax;
+            y0 = y1 = ay;
+        }
+        if (ax < x0) x0 = ax;
+        if (ay < y0) y0 = ay;
+        if (ax > x1) x1 = ax;
+        if (ay > y1) y1 = ay;
+        if (hx < x0) x0 = hx;
+        if (hy < y0) y0 = hy;
+        if (hx > x1) x1 = hx;
+        if (hy > y1) y1 = hy;
+    }
+    x0 -= a->size + 2;
+    y0 -= a->size + 2;
+    x1 += a->size + 2;
+    y1 += a->size + 2;
+    undo_push_rect(&a->undo, &a->cv, layer, x0, y0, x1, y1);
+
+    memset(a->cov, 0, (size_t)CP_W * CP_H);
+    tool_cov_sink(a->cov);
+    for (i = 0; i + 1 < a->bz_n; i++)
+        bez_segment(a, i, color, erase, layer);
+    tool_cov_sink(NULL);
+    cov_flush(a, layer, color, erase, x0, y0, x1, y1);
+    aa_apply(a, layer, color, erase, x0, y0, x1, y1);
+    undo_commit(&a->undo, &a->cv);
+
+    a->bz_n = 0;
+    a->bz_drag = -1;
+    a->shape = SHAPE_NONE;
+    app_mark_full(a);
+}
+
+/* the small bar under the canvas while a shape tool is active */
+void app_shape_bar(cp_app *a, int action)
+{
+    if (a->shape == SHAPE_NONE)
+        return;
+    if (action == 0) {                        /* undo the last point */
+        if (a->shape == SHAPE_BEZIER) {
+            if (a->bz_n > 0)
+                a->bz_n--;
+            a->bz_drag = -1;
+        } else if (a->sp_n > 0) {
+            a->sp_n--;
+        }
+        app_mark_full(a);
+        return;
+    }
+    if (a->shape == SHAPE_BEZIER)
+        app_shape_bezier_finish(a);
+    a->sp_n = 0;
+    a->shape = SHAPE_NONE;
+    app_mark_full(a);
+}
+
 static void shape_tap(cp_app *a, int cx, int cy)
 {
     int need = shape_points(a->shape);
@@ -853,43 +1053,16 @@ void app_tool_select(cp_app *a, int tool)
 
 /* ------------------------------------------------------- anti aliasing
  *
- * Selective anti aliasing following the pixel art rules: an AA pixel belongs
- * in the corner of a staircase step, the shade next to the outline is the
- * strong one, a run of AA along the whole contour would be banding, and short
- * steps (a 1 px line, a small square) get nothing.
+ * Selective anti aliasing in the pixel art sense: an AA pixel sits in the
+ * corner of a staircase step, it is half transparent so it blends with the
+ * colour underneath, flat edges and the inside of a filled block get nothing.
  *
- *   EDGE 1  one 50% pixel in the inner corner of every step
- *   EDGE 2  inner and outer: the corner pixel plus the one that rounds the
- *           silhouette diagonally outside it
- *   EDGE 3  the corner at 50% plus a 30% run along the straight part of the
- *           step (a third of it, at most a third of the way out)
+ *   EDGE 1  one pixel per step, alternating down the line: right, left, right
+ *   EDGE 2  one 50% pixel in every inner corner of every step
  *
- * The mask is the stroke coverage buffer: 1 = painted, 2/3 = AA pixels.  They
- * are painted with the brush colour at partial alpha, so they blend with what
- * is underneath instead of covering it. */
-#define AA_EDGE_COV 128         /* 50%, the corner shade                */
-#define AA_LINE_COV 76          /* 30%, the straight run of EDGE 3      */
+ * The mask is the stroke coverage buffer: 1 = painted, 2 = AA pixel. */
+#define AA_EDGE_COV 128         /* 50% */
 #define AA_INK 96               /* coverage above this counts as painted */
-#define AA_MAX_RUN 5
-
-/* length of the painted run starting at (x, y) in direction (dx, dy) */
-static int aa_run(const uint8_t *m, int x, int y, int dx, int dy)
-{
-    int n = 0;
-
-    for (;;) {
-        x += dx;
-        y += dy;
-        if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
-            break;
-        if (m[(size_t)y * CP_W + x] != 1)
-            break;
-        n++;
-        if (n > 64)
-            break;
-    }
-    return n;
-}
 
 static void aa_put(cp_app *a, int layer, uint16_t color, int erase,
                    int x, int y, int cov)
@@ -922,7 +1095,7 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
 {
     uint8_t *m = a->cov;
     int level = a->aa;
-    int x, y;
+    int x, y, count = 0;
 
     if (level <= 0)
         return;
@@ -940,7 +1113,7 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
 
     for (y = y0 - 1; y <= y1; y++) {
         for (x = x0 - 1; x <= x1; x++) {
-            int n, s, w, e, vrun, hrun, len, k, ex, ey;
+            int n, s, w, e;
 
             if (x < 0 || x >= CP_W || y < 0 || y >= CP_H)
                 continue;
@@ -954,7 +1127,7 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
             w = AA_P(x - 1, y);
             e = AA_P(x + 1, y);
             if (!((n || s) && (w || e)))
-                continue;                   /* no step corner here */
+                continue;                   /* not a step corner */
             if (n && s)
                 continue;
             if (w && e)
@@ -966,47 +1139,11 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
                 continue;                   /* inside a filled block */
 #undef AA_P
 
-            /* inner corner */
-            aa_put(a, layer, color, erase, x, y, AA_EDGE_COV);
-
-            if (level == 1)
+            /* the steps come in pairs, one on each side of the line; level 1
+             * only takes every other one, so the AA alternates right, left */
+            if (level == 1 && (count++ & 1))
                 continue;
-
-            if (level >= 2) {
-                /* outer corner: one step diagonally away from the solid,
-                 * which rounds the silhouette on the other side */
-                int sx = (w ? 1 : 0) - (e ? 1 : 0);   /* away from the solid */
-                int sy = (n ? 1 : 0) - (s ? 1 : 0);
-
-                if (sx && sy)
-                    aa_put(a, layer, color, erase, x + sx, y + sy, AA_EDGE_COV);
-            }
-
-            if (level >= 3) {
-                /* the straight part of the step gets a weaker run of its own,
-                 * a third of the run long, at 30% */
-                vrun = n ? aa_run(m, x, y, 0, -1) : aa_run(m, x, y, 0, 1);
-                hrun = w ? aa_run(m, x, y, -1, 0) : aa_run(m, x, y, 1, 0);
-                len = (vrun > hrun ? vrun : hrun);
-                len = (len + 2) / 3;
-                if (len > AA_MAX_RUN)
-                    len = AA_MAX_RUN;
-                if (len < 1)
-                    len = 1;
-                if (vrun >= hrun) {
-                    ex = w ? 1 : -1;
-                    ey = n ? -1 : 1;
-                    for (k = 0; k < len; k++)
-                        aa_put(a, layer, color, erase, x + ex, y + ey + ey * k,
-                               AA_LINE_COV);
-                } else {
-                    ey = n ? 1 : -1;
-                    ex = w ? -1 : 1;
-                    for (k = 0; k < len; k++)
-                        aa_put(a, layer, color, erase, x + ex + ex * k, y + ey,
-                               AA_LINE_COV);
-                }
-            }
+            aa_put(a, layer, color, erase, x, y, AA_EDGE_COV);
         }
     }
 }
@@ -1634,6 +1771,14 @@ void app_sel_move_to(cp_app *a, int nx, int ny)
 
 /* ----------------------------------------------------------------- keys */
 
+/* A missed key release must not leave the one-press-one-step lock armed
+ * forever: pressing any other key proves the old press is over. */
+static void undo_key_unlock(cp_app *a, int key)
+{
+    if (a->undo_key >= 0 && a->undo_key != key)
+        a->undo_key = -1;
+}
+
 void app_repeat(cp_app *a, int key)
 {
     if (a->screen != SCREEN_MAIN)
@@ -1678,6 +1823,7 @@ static void main_key(cp_app *a, int key)
     case K_DOWN:  a->pan_y += 8; clamp_pan(a); a->maps_dirty = 1; break;
 
     case K_Z:
+        undo_key_unlock(a, K_Z);
         /* one press, one step: a repeat event from the same held key is not
          * a second undo.  A stroke in flight is finished first. */
         if (a->undo_key == K_Z || a->drawing || app_pending(a))
@@ -1689,6 +1835,7 @@ static void main_key(cp_app *a, int key)
         break;
     case K_CARET:
     case K_REDO:
+        undo_key_unlock(a, key);
         if (a->undo_key == key || a->drawing || app_pending(a))
             return;
         a->undo_key = key;
@@ -1762,13 +1909,22 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
                 return;
             }
         }
+        if (a->shape != SHAPE_NONE) {
+            int bact = ui_sbar_hit(sx, sy);
+            if (bact >= 0) {
+                app_shape_bar(a, bact);
+                return;
+            }
+        }
     }
 
     ui_screen_to_canvas(a, sx, sy, &cx, &cy);
 
     /* the shape tool takes over the canvas: every tap is a vertex */
     if (a->shape != SHAPE_NONE) {
-        if (phase == KEYDIR_DOWN)
+        if (a->shape == SHAPE_BEZIER)
+            bezier_event(a, cx, cy, phase);
+        else if (phase == KEYDIR_DOWN)
             shape_tap(a, cx, cy);
         return;
     }
@@ -1866,7 +2022,23 @@ static void touch_main(cp_app *a, int sx, int sy, int phase)
                 if (!a->vis[l])
                     continue;
                 if (canvas_alpha_at(&a->cv, l, cx, cy) > 0) {
-                    palette_store(&a->pal, canvas_get(&a->cv, l, cx, cy), ALPHA_OPAQUE);
+                    uint16_t c = canvas_get(&a->cv, l, cx, cy);
+                    int slot = palette_find(&a->pal, c, ALPHA_OPAQUE);
+
+                    /* a colour that is already in the bar is just selected:
+                     * picking it must not overwrite the slot being edited */
+                    if (slot >= 0)
+                        palette_select(&a->pal, slot);
+                    else
+                        palette_store(&a->pal, c, ALPHA_OPAQUE);
+                    app_mark_full(a);
+                    return;
+                }
+            }
+            {
+                int slot = palette_find(&a->pal, 0, 0);   /* transparent */
+                if (slot >= 0) {
+                    palette_select(&a->pal, slot);
                     app_mark_full(a);
                     return;
                 }
@@ -1994,6 +2166,12 @@ void app_event(cp_app *a, const cp_event *ev)
     }
     if (ev->type != EV_TOUCH)
         return;
+
+    /* touching the canvas proves the key press is over, even if the firmware
+     * never delivered its release: otherwise the undo latch stays armed and
+     * the next z does nothing */
+    if (ev->dir == KEYDIR_DOWN)
+        a->undo_key = -1;
 
     if (ev->dir == KEYDIR_DOWN) {
         a->rep_key = -1;
