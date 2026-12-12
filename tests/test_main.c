@@ -1549,7 +1549,7 @@ int main(void)
 
     /* 32 - EDGE: selective anti aliasing */
     {
-        int jaggie, cut;
+        int cut;
 
         canvas_clear(&app.cv, 0, BG_COLOR);
         canvas_blank(&app.cv, 1);
@@ -1570,22 +1570,16 @@ int main(void)
         /* a diagonal line is where anti aliasing matters */
         app.aa = 0;
         stroke(&app, 40, 120, 120, 200);     /* canvas (20,60)..(60,100) */
-        CHECK(half_pixels(&app, 128) == 0 && half_pixels(&app, 64) == 0,
-              "edge 0: a hard staircase, no in between pixels");
-        CHECK(canvas_alpha_at(&app.cv, 1, 20, 60) == 255, "edge 0: solid line");
+        CHECK(half_pixels(&app, 128) == 0,
+              "anti alias off: a hard staircase, no in between pixels");
+        CHECK(canvas_alpha_at(&app.cv, 1, 20, 60) == 255,
+              "anti alias off: solid line");
 
         canvas_blank(&app.cv, 1);
         app.aa = 1;
         stroke(&app, 40, 120, 120, 200);
-        jaggie = half_pixels(&app, 128);
-        CHECK(jaggie > 0, "edge 1: one side of each step gets a half pixel");
-
-
-        canvas_blank(&app.cv, 1);
-        app.aa = 2;
-        stroke(&app, 40, 120, 120, 200);
-        CHECK(half_pixels(&app, 128) > jaggie,
-              "edge 2: every step corner gets a half pixel");
+        CHECK(half_pixels(&app, 128) > 0,
+              "anti alias on: every step corner gets a half pixel");
         cut = 0;
         {
             int x, y;
@@ -1598,7 +1592,18 @@ int main(void)
                             cut++;
                     }
         }
-        CHECK(cut > 0, "edge 2: half pixels blend into the paper");
+        CHECK(cut > 0, "anti alias on: the half pixels blend into the paper");
+
+        /* the checkbox in the brush screen drives it */
+        app.aa = 0;
+        app.screen = SCREEN_BRUSH;
+        CHECK(ui_brush_hit(160, 312) == CH_BR_TOGGLE,
+              "brush: the EDGE row is a checkbox");
+        tap(&app, 160, 312);
+        CHECK(app.aa == 1, "brush: tapping it turns the anti alias on");
+        tap(&app, 160, 312);
+        CHECK(app.aa == 0, "brush: tapping again turns it off");
+        app.screen = SCREEN_MAIN;
         app.aa = 0;
     }
 

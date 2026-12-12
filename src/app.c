@@ -511,7 +511,7 @@ static void brush_set(cp_app *a, int which, int value)
     case BR_SPACING: a->spacing = clamp_int(value, 1, 16); break;
     case BR_OPACITY: a->opacity = clamp_int(value, 0, 100); break;
     case BR_FLOW:    a->flow = clamp_int(value, 0, 100); break;
-    case BR_EDGE:    a->aa = clamp_int(value, 0, 2); break;
+    case BR_EDGE:    a->aa = value ? 1 : 0; break;
     }
 }
 
@@ -546,9 +546,15 @@ static void brush_screen_event(cp_app *a, const cp_event *ev)
             break;
         case K_LEFT:
         case K_RIGHT: {
-            int step = (a->br_sel >= BR_OPACITY) ? 5 : 1;
-            int v = brush_get(a, a->br_sel);
-            brush_set(a, a->br_sel, v + (ev->key == K_RIGHT ? step : -step));
+            int step;
+            int v;
+            if (a->br_sel == BR_EDGE) {
+                brush_set(a, BR_EDGE, a->aa ? 0 : 1);
+                break;
+            }
+            step = (a->br_sel >= BR_OPACITY) ? 5 : 1;
+            v = brush_get(a, a->br_sel);
+            brush_set(a, a->br_sel, v + (ev->key == K_LEFT ? -step : step));
             break;
         }
         default:
@@ -560,6 +566,13 @@ static void brush_screen_event(cp_app *a, const cp_event *ev)
 
     if (ev->dir == KEYDIR_DOWN) {
         int hit = ui_brush_hit(ev->x, ev->y);
+        if (hit == CH_BR_TOGGLE) {
+            a->br_sel = BR_EDGE;
+            a->br_drag = -1;
+            brush_set(a, BR_EDGE, a->aa ? 0 : 1);
+            app_mark_full(a);
+            return;
+        }
         if (hit >= 0 && hit < BR_COUNT) {
             a->br_drag = hit;
             a->br_sel = hit;
@@ -1094,8 +1107,8 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
                      int x0, int y0, int x1, int y1)
 {
     uint8_t *m = a->cov;
-    int level = a->aa;
-    int x, y, count = 0;
+    int level = a->aa ? 2 : 0;
+    int x, y;
 
     if (level <= 0)
         return;
@@ -1139,10 +1152,6 @@ static void aa_apply(cp_app *a, int layer, uint16_t color, int erase,
                 continue;                   /* inside a filled block */
 #undef AA_P
 
-            /* the steps come in pairs, one on each side of the line; level 1
-             * only takes every other one, so the AA alternates right, left */
-            if (level == 1 && (count++ & 1))
-                continue;
             aa_put(a, layer, color, erase, x, y, AA_EDGE_COV);
         }
     }

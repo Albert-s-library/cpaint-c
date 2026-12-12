@@ -262,7 +262,7 @@ static int slider_value_range(int which, int *lo, int *hi)
     case BR_SPACING: *lo = 1; *hi = 16; break;
     case BR_OPACITY: *lo = 0; *hi = 100; break;
     case BR_FLOW:    *lo = 0; *hi = 100; break;
-    case BR_EDGE:    *lo = 0; *hi = 2; break;
+    case BR_EDGE:    *lo = 0; *hi = 1; break;
     default: return 0;
     }
     return 1;
@@ -283,8 +283,12 @@ int ui_brush_hit(int x, int y)
     (void)x;
     for (i = 0; i < BR_COUNT; i++) {
         int ty = BS_ROW_Y0 + i * BS_ROW_H;
-        if (y >= ty + 18 && y < ty + 18 + BS_TRACK_H + 6)
+        if (y >= ty + 18 && y < ty + 18 + BS_TRACK_H + 6) {
+            /* EDGE is a checkbox: anywhere in its row toggles it */
+            if (i == BR_EDGE)
+                return CH_BR_TOGGLE;
             return i;
+        }
     }
     if (y >= CS_BTN_Y && y < CS_BTN_Y + CS_BTN_H)
         return x < 160 ? CH_CANCEL : CH_OK;
@@ -1058,6 +1062,24 @@ static void ui_render_brush(cp_app *a)
 
         slider_value_range(i, &lo, &hi);
         ui_text5(fb, 10, y, NAMES[i], a->br_sel == i ? UI_ACC : UI_FG, 2);
+
+        if (i == BR_EDGE) {
+            /* a checkbox, not a slider: off = a hard edge, on = anti aliased */
+            int on = val ? 1 : 0;
+            ui_fill(fb, 8, y + 18, 304, BS_TRACK_H, UI_BG);
+            ui_frame(fb, 7, y + 17, 306, BS_TRACK_H + 2, UI_DIM);
+            ui_frame(fb, 20, y + 20, BS_TRACK_H - 4, BS_TRACK_H - 4,
+                     on ? UI_ON : UI_DIM);
+            if (on) {
+                ui_fill(fb, 23, y + 23, BS_TRACK_H - 10, BS_TRACK_H - 10, UI_ON);
+                ui_text5(fb, 48, y + 20, "ANTI ALIAS", UI_ON, 1);
+            } else {
+                ui_text5(fb, 48, y + 20, "ANTI ALIAS", UI_DIM, 1);
+            }
+            ui_text5(fb, 250, y + 20, on ? "ON" : "OFF", on ? UI_ON : UI_DIM, 2);
+            continue;
+        }
+
         cp_fmt(buf, sizeof(buf), "%d", val);
         ui_text5(fb, 280, y, buf, UI_FG, 2);
 
@@ -1072,8 +1094,8 @@ static void ui_render_brush(cp_app *a)
     ui_text5(fb, 10, 352, "SPACING = PIXELS BETWEEN DABS, 1 = SOLID", UI_DIM, 1);
     ui_text5(fb, 10, 364, "OPACITY = CEILING OF ONE STROKE, 0 = ERASE", UI_DIM, 1);
     ui_text5(fb, 10, 376, "FLOW = HOW MUCH EVERY DAB ADDS", UI_DIM, 1);
-    ui_text5(fb, 10, 388, "EDGE 1 INNER CORNER, 2 INNER + OUTER,", UI_DIM, 1);
-    ui_text5(fb, 10, 400, "3 CORNERS 50% PLUS 30% ON THE STRAIGHT BITS", UI_DIM, 1);
+    ui_text5(fb, 10, 388, "ANTI ALIAS = A HALF TRANSPARENT PIXEL IN THE", UI_DIM, 1);
+    ui_text5(fb, 10, 400, "CORNER OF EVERY STEP, OFF = HARD PIXEL EDGES", UI_DIM, 1);
 
     ui_fill(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_BG);
     ui_frame(fb, 8, CS_BTN_Y, 144, CS_BTN_H, UI_FG);

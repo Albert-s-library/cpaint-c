@@ -198,6 +198,16 @@ static void draw_arc(cp_canvas *c, int layer, uint16_t color, int erase,
 
 /* ordered thresholds, the "pattern" dither of the pixel art world */
 static const uint8_t BAYER2[4] = { 0, 2, 3, 1 };
+static const uint8_t BAYER8[64] = {
+     0, 32,  8, 40,  2, 34, 10, 42,
+    48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44,  4, 36, 14, 46,  6, 38,
+    60, 28, 52, 20, 62, 30, 54, 22,
+     3, 35, 11, 43,  1, 33,  9, 41,
+    51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47,  7, 39, 13, 45,  5, 37,
+    63, 31, 55, 23, 61, 29, 53, 21
+};
 
 static uint16_t lerp565(uint16_t a, uint16_t b, int t)   /* t: 0..256 */
 {
@@ -231,7 +241,7 @@ static uint16_t lerp565(uint16_t a, uint16_t b, int t)   /* t: 0..256 */
  * strip with its own pair instead of forcing one transition on everything.
  *
  * mode 0 SIMPLE    2x2 ordered, two colours
- * mode 2 ADVANCED  middle shade in blocks, alternating near edge, far edge
+ * mode 2 ADVANCED  8x8 ordered on four colour layers
  */
 static void dither_fill(cp_canvas *c, const int *vis, int layer,
                         const int *xs, const int *ys, int mode)
@@ -319,26 +329,19 @@ static void dither_fill(cp_canvas *c, const int *vis, int layer,
             cb = tb[si];
 
             if (mode == 2) {
-                /* alternating blocks, the way the reference staircase has its
-                 * in-between greys: the band is cut into squares as wide as it
-                 * is deep, and in every other square the middle shade sits at
-                 * the near edge, in the rest at the far edge */
-                int cellpx = hlen;          /* square cells, like the picture */
-                int cellw, cell, phase;
+                /* four colour layers (A, 1/3, 2/3, B) picked with an 8x8
+                 * matrix: three in between steps, tightly spaced */
+                int x3 = w * 3;
+                int base = x3 / 256;
+                int frac = x3 & 255;
+                int thr = BAYER8[(y & 7) * 8 + (x & 7)] * 4;
+                int lvl = base + (frac > thr ? 1 : 0);
 
-                while (cellpx > 2 && (wn / cellpx) < 3)
-                    cellpx /= 2;            /* always a few steps to alternate */
-                cellw = (wn > 0) ? (cellpx * 256 / wn) : 256;
-                if (cellw < 8)
-                    cellw = 8;
-                cell = strip / cellw;
-                phase = cell & 1;
-                if (phase == 0 && w < 96)
-                    col = lerp565(ca, cb, 128);      /* block at the near edge */
-                else if (phase == 1 && w > 160)
-                    col = lerp565(ca, cb, 128);      /* block at the far edge  */
-                else
-                    col = (w > 128) ? cb : ca;
+                if (lvl < 0)
+                    lvl = 0;
+                if (lvl > 3)
+                    lvl = 3;
+                col = lerp565(ca, cb, lvl * 256 / 3);
             } else {
                 /* 2x2 grid, two colours: the coarse retro checker */
                 int m = BAYER2[(y & 1) * 2 + (x & 1)] * 16;   /* 0..48 */

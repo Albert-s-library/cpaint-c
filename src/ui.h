@@ -19,6 +19,9 @@ enum { FH_NONE = 0, FH_CHAR, FH_DEL, FH_OK, FH_CANCEL, FH_CAPS };
 /* shape picker hit kinds: the SHAPE_* values, plus its own close button */
 #define SHAPE_HIT_CLOSE 100
 
+/* brush screen: the EDGE row is a checkbox, tapping it toggles */
+#define CH_BR_TOGGLE 120
+
 /* full screen menu hit kinds */
 enum {
     MI_NONE = 0, MI_SWAP, MI_CLOSE, MI_L1, MI_L2, MI_EYE1, MI_EYE2,
