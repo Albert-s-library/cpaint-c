@@ -1371,7 +1371,7 @@ int main(void)
 
     /* 27 - the pen tool: anchors, handles, unlimited points, done */
     {
-        int i, drawn = 0, partial = 0;
+        int i, drawn = 0, partial = 0, x = 0, y = 0;
 
         canvas_clear(&app.cv, 0, BG_COLOR);
         canvas_blank(&app.cv, 1);
@@ -1427,6 +1427,25 @@ int main(void)
         CHECK(drawn > 30, "pen: the path reaches the canvas");
         CHECK(partial >= 0, "pen: the anchors are where they were tapped");
         CHECK(px(&app, 15, 100) == 0x0000, "pen: the first anchor is painted");
+
+        /* the screen has to follow by itself: no fill, no undo, just render */
+        {
+            int sx, sy, found = 0, shown = 0;
+
+            app_render_only(&app);      /* exactly what the app loop does */
+            for (sy = 90; sy < 140 && !found; sy++)
+                for (sx = 8; sx < 130; sx++)
+                    if (px(&app, sx, sy) == 0x0000) {
+                        ui_canvas_to_screen(&app, sx, sy, &x, &y);
+                        CHECK(plat_fb()[(size_t)y * SCREEN_W + x] == 0x0000,
+                              "pen: the screen is refreshed without help");
+                        shown++;
+                        found = 1;
+                        break;
+                    }
+            CHECK(found && shown == 1,
+                  "pen: the drawn path is on screen right after DONE");
+        }
 
         key(&app, K_Z);
         CHECK(px(&app, 15, 100) == BG_COLOR, "pen: undo takes the whole path");

@@ -1010,6 +1010,11 @@ int app_shape_bezier_finish(cp_app *a)
     a->bz_drag = -1;
     a->bz_last = -1;
     a->shape = SHAPE_NONE;
+    /* the path was written straight into the layers, so the cached composite
+     * has to be thrown away over that rectangle: app_mark_full only pushes
+     * the UI, and the screen would keep showing the old picture until
+     * something else invalidated the canvas */
+    app_mark_canvas(a, x0, y0, x1, y1);
     app_mark_full(a);
     return 1;
 }
