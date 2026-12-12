@@ -69,6 +69,7 @@ typedef struct {
     int bz_hx[CP_BEZ], bz_hy[CP_BEZ];
     int bz_drag;            /* -1, or the anchor being dragged           */
     int bz_handle;          /* 1 while the drag pulls that anchor's handle */
+    int bz_last;            /* the anchor placed last (a second tap closes) */
 
     cp_cedit ce;
     int ce_drag;
@@ -144,6 +145,7 @@ void app_file_apply(cp_app *a);
 void app_shape_open(cp_app *a);            /* the shape picker page        */
 void app_shape_select(cp_app *a, int shape);
 void app_shape_bar(cp_app *a, int action);   /* 0 = undo point, 1 = done     */
+int  app_shape_bezier_finish(cp_app *a);    /* 1 when the path was drawn     */
 
 void app_sel_bar(cp_app *a, int action);
 void app_sel_move_to(cp_app *a, int nx, int ny);

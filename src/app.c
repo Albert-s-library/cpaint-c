@@ -277,6 +277,9 @@ int app_init(cp_app *a)
     a->undo_key = -1;
     a->shape = SHAPE_NONE;
     a->sp_n = 0;
+    a->bz_n = 0;
+    a->bz_drag = -1;
+    a->bz_handle = 0;
     a->bat_cv = -1;                /* sampled the first time the menu opens */
 
     app_load_config(a);            /* colours only, nothing else          */
@@ -759,6 +762,9 @@ void app_shape_select(cp_app *a, int shape)
         return;
     a->shape = shape;
     a->sp_n = 0;
+    a->bz_n = 0;                   /* a new pen starts from nothing */
+    a->bz_drag = -1;
+    a->bz_handle = 0;
     a->screen = SCREEN_MAIN;
     app_mark_full(a);
 }
@@ -880,8 +886,16 @@ static void bezier_event(cp_app *a, int cx, int cy, int phase)
         }
         hit = bez_find(a, cx, cy, 4);
         if (hit >= 0) {                       /* move an existing point */
+            if (a->bz_last == hit && a->bz_n >= 2) {
+                /* tapping the last anchor again finishes the path */
+                app_shape_bezier_finish(a);
+                a->shape = SHAPE_NONE;
+                app_mark_full(a);
+                return;
+            }
             a->bz_drag = hit;
             a->bz_handle = 0;
+            a->bz_last = hit;
             return;
         }
         if (a->bz_n < CP_BEZ) {
@@ -891,6 +905,7 @@ static void bezier_event(cp_app *a, int cx, int cy, int phase)
             a->bz_hx[i] = 0;
             a->bz_hy[i] = 0;
             a->bz_drag = i;
+            a->bz_last = i;
             a->bz_handle = 1;                 /* dragging pulls the handle */
             app_mark_full(a);
         }
@@ -924,14 +939,21 @@ static void bezier_event(cp_app *a, int cx, int cy, int phase)
 }
 
 /* rasterise the whole path, once, as one undo step */
-void app_shape_bezier_finish(cp_app *a)
+/* returns 1 when something was drawn */
+int app_shape_bezier_finish(cp_app *a)
 {
     int i, x0 = 0, y0 = 0, x1 = 0, y1 = 0, layer = a->cv.active;
     uint16_t color = cur_col(a)->col;
     int erase = (a->tool == TOOL_ERASER) || cur_transparent(a);
 
-    if (a->bz_n < 2 || !a->vis[layer])
-        return;
+    if (a->bz_n < 2) {
+        app_toast(a, "PEN: 2 POINTS FIRST");
+        return 0;
+    }
+    if (!a->vis[layer]) {
+        app_toast(a, "LAYER HIDDEN");
+        return 0;
+    }
 
     for (i = 0; i < a->bz_n; i++) {
         int ax = a->bz_x[i], ay = a->bz_y[i];
@@ -962,12 +984,34 @@ void app_shape_bezier_finish(cp_app *a)
     tool_cov_sink(NULL);
     cov_flush(a, layer, color, erase, x0, y0, x1, y1);
     aa_apply(a, layer, color, erase, x0, y0, x1, y1);
+    {
+        /* if the path changed nothing the pen looks broken: say why.  The
+         * usual cause is a transparent colour, which erases instead of
+         * painting, or drawing with the colour of the layer underneath */
+        const cp_layer *L = &a->cv.l[layer];
+        int changed = 0, xx, yy;
+
+        for (yy = y0; yy < y1 && !changed; yy++)
+            for (xx = x0; xx < x1; xx++) {
+                size_t k = (size_t)yy * CP_W + xx;
+                if (L->col[k] != a->undo.pre.col[k] ||
+                    L->a[k] != a->undo.pre.a[k]) {
+                    changed = 1;
+                    break;
+                }
+            }
+        if (!changed)
+            app_toast(a, erase ? "COLOUR IS TRANSPARENT: IT ERASES"
+                               : "NOTHING DRAWN: TRY ANOTHER COLOUR");
+    }
     undo_commit(&a->undo, &a->cv);
 
     a->bz_n = 0;
     a->bz_drag = -1;
+    a->bz_last = -1;
     a->shape = SHAPE_NONE;
     app_mark_full(a);
+    return 1;
 }
 
 /* the small bar under the canvas while a shape tool is active */
@@ -986,8 +1030,10 @@ void app_shape_bar(cp_app *a, int action)
         app_mark_full(a);
         return;
     }
-    if (a->shape == SHAPE_BEZIER)
-        app_shape_bezier_finish(a);
+    if (a->shape == SHAPE_BEZIER) {
+        if (!app_shape_bezier_finish(a))
+            return;                /* keep the points, the toast explains */
+    }
     a->sp_n = 0;
     a->shape = SHAPE_NONE;
     app_mark_full(a);
@@ -1823,6 +1869,15 @@ static void main_key(cp_app *a, int key)
     case K_SUB: brush_set(a, BR_SIZE, a->size - 1); break;
 
     case K_EXE:
+    case K_BACK:
+        /* finishing the pen comes first: EXE would otherwise just zoom */
+        if (a->shape == SHAPE_BEZIER) {
+            if (!app_shape_bezier_finish(a))
+                return;
+            a->shape = SHAPE_NONE;
+            app_mark_full(a);
+            return;
+        }
         set_zoom_index(a, zoom_index(a) + 1);
         break;
 
