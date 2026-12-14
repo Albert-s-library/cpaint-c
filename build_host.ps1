@@ -17,14 +17,14 @@ $gccArgs = @(
     "-I", (Join-Path $here "src"),
     "-I", (Join-Path $here "platform"),
     "-I", (Join-Path $here "platform\host")
-) + $srcs + @("-o", (Join-Path $here "build\cpaint_tests.exe"))
+) + $srcs + @("-o", (Join-Path $here "build\pixelstudio_tests.exe"))
 
 Write-Host "gcc:" $gcc
 & $gcc @gccArgs
 if ($LASTEXITCODE -ne 0) { Write-Host "compile failed"; exit $LASTEXITCODE }
 
 Push-Location $here
-& (Join-Path $here "build\cpaint_tests.exe")
+& (Join-Path $here "build\pixelstudio_tests.exe")
 $code = $LASTEXITCODE
 Pop-Location
 exit $code

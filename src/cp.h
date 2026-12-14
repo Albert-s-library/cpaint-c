@@ -1,4 +1,4 @@
-/* cp.h - shared types and configuration for CPaint-C */
+/* cp.h - shared types and configuration for PixelStudio */
 #pragma once
 
 #include <stdint.h>

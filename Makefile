@@ -1,4 +1,4 @@
-# CPaint-C - pixel painter for the Casio ClassPad II (fx-CP400)
+# PixelStudio - pixel painter for the Casio ClassPad II (fx-CP400)
 #
 #   make test                 host build + scenarios (gcc)
 #   make hh3 SDK_DIR=<path>   calculator build (sh4a_nofpueb-elf-gcc)
@@ -15,7 +15,7 @@ HOST_SRC = $(CORE_SRC) platform/host/plat_host.c tests/test_main.c
 HH3_SRC  = $(CORE_SRC) platform/hh3/plat_hh3.c platform/hh3/main.c
 WIN_SRC  = $(CORE_SRC) platform/win32/plat_win32.c platform/win32/main_win.c
 
-APP      = cpaint
+APP      = pixelstudio
 SH4_CC   = sh4a_nofpueb-elf-g++
 SH4_LD   = sh4a_nofpueb-elf-g++
 SH4_STRIP= sh4a_nofpueb-elf-strip
@@ -31,20 +31,20 @@ SDK_DIR ?= /sdk
 
 all: test
 
-build/cpaint_tests: $(HOST_SRC) src/font_data.h
+build/pixelstudio_tests: $(HOST_SRC) src/font_data.h
 	mkdir -p build
 	$(HOST_CC) $(CFLAGS) $(INC) $(HOST_SRC) -o $@
 
-test: build/cpaint_tests
-	cd . && ./build/cpaint_tests
+test: build/pixelstudio_tests
+	cd . && ./build/pixelstudio_tests
 
 # PC preview window (mouse = touch screen, keyboard = calculator keys)
 win32: $(WIN_SRC) src/font_data.h
 	mkdir -p build
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -mwindows \
 		-Isrc -Iplatform -Iplatform/win32 \
-		$(WIN_SRC) -o build/cpaint_win.exe -lgdi32 -luser32
-	@echo "built build/cpaint_win.exe"
+		$(WIN_SRC) -o build/pixelstudio_win.exe -lgdi32 -luser32
+	@echo "built build/pixelstudio_win.exe"
 
 hh3:
 	@test -f "$(SDK_DIR)/libsdk.a" || ( echo "error: $(SDK_DIR)/libsdk.a not found - set SDK_DIR"; exit 1 )

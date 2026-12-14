@@ -39,17 +39,17 @@ store-submit/
 
 ```powershell
 # 在浏览器打开确认：
-# https://github.com/Albert-s-library/cpaint-c/releases/latest
-# https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3
+# https://github.com/Albert-s-library/pixelstudio/releases/latest
+# https://github.com/Albert-s-library/pixelstudio/releases/latest/download/pixelstudio.hh3
 ```
 
-`downloadUrl` 用的是 `releases/latest/download/cpaint.hh3`，所以：
+`downloadUrl` 用的是 `releases/latest/download/pixelstudio.hh3`，所以：
 
-- 新版本要发一个 **Release（例如 tag `v2.0.0`）**，附件名保持 `cpaint.hh3`；商店条目以后出新版不用再改。
+- 新版本要发一个 **Release（例如 tag `v2.0.0`）**，附件名保持 `pixelstudio.hh3`；商店条目以后出新版不用再改。
 - 如果 GitHub Actions 从源码重建：先把 `platform/hh3/main.c` 里的 `APP_NAME`、`APP_AUTHOR`、`APP_DESCRIPTION`、`APP_VERSION` 改成
-  `pixelstudio` / `SaphriNeko` / `powerful pixel art studio` / `2.0.0`，否则 CI 会构建出旧的 CPaint-C 1.5.0 元数据。
+  `pixelstudio` / `SaphriNeko` / `powerful pixel art studio` / `2.0.0`，否则 CI 会构建出旧版 1.5.0 的元数据。
 - 如果直接上传已经改好元数据的 `.hh3`，发完 Release 后下载一次上面的 latest 直链核对，确认是 pixelstudio 2.0.0。
-- 文件名如果从 `cpaint.hh3` 改成别的，YAML 的 `downloadUrl` 也要一起改。
+- 文件名如果从 `pixelstudio.hh3` 改成别的，YAML 的 `downloadUrl` 也要一起改。
 
 ## 三、提交步骤（约 5 分钟）
 
@@ -61,19 +61,19 @@ cd store
 git checkout -b add-pixelstudio
 
 # 2. 把本文件夹里的东西按原路径拷进去
-Copy-Item ..\cpaint-c\store-submit\apps\pixelstudio.yml apps\
-Copy-Item ..\cpaint-c\store-submit\static\images\cover\PixelStudio.png static\images\cover\
-Copy-Item ..\cpaint-c\store-submit\static\images\pixelstudio static\images\ -Recurse
+Copy-Item ..\pixelstudio\store-submit\apps\pixelstudio.yml apps\
+Copy-Item ..\pixelstudio\store-submit\static\images\cover\PixelStudio.png static\images\cover\
+Copy-Item ..\pixelstudio\store-submit\static\images\pixelstudio static\images\ -Recurse
 
 # 3. 校验，然后提交
-python ..\cpaint-c\store-submit\check_submit.py .
+python ..\pixelstudio\store-submit\check_submit.py .
 git add apps/pixelstudio.yml static/images/cover/PixelStudio.png static/images/pixelstudio
 git commit -m "Add PixelStudio"
 git push -u origin add-pixelstudio
 
 # 4. 向 main 开 PR
 gh pr create --repo ClasspadDev/store --base main --title "Add PixelStudio" `
-  --body "PixelStudio: a pixel art studio for the CASIO ClassPad II (fx-CP400). Two alpha layers, smooth brushes, shapes, Bezier pen, selection, 16x zoom, BMP import/export. Source: https://github.com/Albert-s-library/cpaint-c"
+  --body "PixelStudio: a pixel art studio for the CASIO ClassPad II (fx-CP400). Two alpha layers, smooth brushes, shapes, Bezier pen, selection, 16x zoom, BMP import/export. Source: https://github.com/Albert-s-library/pixelstudio"
 ```
 
 维护者一般几天内 review。合并后站点 Actions 会重新部署，页面是
@@ -110,7 +110,7 @@ node scripts\build-meta.js      # 生成 meta.json，顺带验证 YAML 语法
 | `name` | ✓ | 显示名：`pixelstudio` |
 | `author` | ✓ | 显示作者：`SaphriNeko` |
 | `description` | ✓ | 一行摘要，**≤160 字符** |
-| `downloadUrl` | ✓ | 用 `releases/latest/download/cpaint.hh3` 就永远指向最新 |
+| `downloadUrl` | ✓ | 用 `releases/latest/download/pixelstudio.hh3` 就永远指向最新 |
 | `detailsUrl` | 选 | 仓库地址 |
 | `format` | ✓ | `.hh3`（或 `.hh2` / `.py`） |
 | `image` | ✓ | `/store/images/cover/PixelStudio.png` —— **前缀必须是 `/store`**（站点 base path 是 `/store`，文件实际在 `static/images/...`） |

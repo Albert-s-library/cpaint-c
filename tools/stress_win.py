@@ -10,7 +10,7 @@ from ctypes import wintypes
 
 user32 = ctypes.windll.user32
 
-TITLE = "CPaint-C  (LMB = touch, keys = calculator)"
+TITLE = "PixelStudio  (LMB = touch, keys = calculator)"
 SMTO_ABORTIFHUNG = 0x0002
 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_KEYDOWN = 0x0201, 0x0202, 0x0200, 0x0100
 MK_LBUTTON = 0x0001

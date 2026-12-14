@@ -1,6 +1,6 @@
 """Drive the Win32 preview without touching the desktop mouse/keyboard.
 
-Input is posted straight to the CPaint-C window as window messages, and the
+Input is posted straight to the PixelStudio window as window messages, and the
 frame is captured with PrintWindow (works even when the window is occluded).
 
 usage: python tools/preview_win.py
@@ -14,7 +14,7 @@ from PIL import Image
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
 
-TITLE = "CPaint-C  (LMB = touch, keys = calculator)"
+TITLE = "PixelStudio  (LMB = touch, keys = calculator)"
 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x0201, 0x0202, 0x0200
 WM_KEYDOWN = 0x0100
 MK_LBUTTON = 0x0001
@@ -40,7 +40,7 @@ class BITMAPINFO(ctypes.Structure):
 def find():
     hwnd = user32.FindWindowW(None, TITLE)
     if not hwnd:
-        raise SystemExit("window not found - is cpaint_win.exe running?")
+        raise SystemExit("window not found - is pixelstudio_win.exe running?")
     return hwnd
 
 

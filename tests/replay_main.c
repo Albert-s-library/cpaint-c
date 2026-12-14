@@ -41,7 +41,7 @@ int main(void)
     int idx = 0;
 
     host_set_dir("tests/out");
-    host_remove("cpaint.cfg");
+    host_remove("pixelstudio.cfg");
     if (app_init(&app) != 0) {
         printf("init failed\n");
         return 1;

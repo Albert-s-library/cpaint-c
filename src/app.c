@@ -609,7 +609,7 @@ static int has_bmp_suffix(const char *s)
 
 void app_file_open(cp_app *a, int mode)
 {
-    const char *def = (mode == FILE_BMP) ? "cpaint.bmp" : "cpaint.cpc";
+    const char *def = (mode == FILE_BMP) ? "pixelstudio.bmp" : "pixelstudio.cpc";
 
     a->file_mode = mode;
     a->file_fresh = 1;
