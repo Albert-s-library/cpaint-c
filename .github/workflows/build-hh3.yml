@@ -70,7 +70,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/hh3/cpaint.hh3 \
+          cp build/hh3/cpaint.hh3 pixelstudio.hh3
+          gh release create "$GITHUB_REF_NAME" pixelstudio.hh3 \
             --repo "$GITHUB_REPOSITORY" \
             --title "PixelStudio $GITHUB_REF_NAME" \
-            --notes "Automated build of $GITHUB_REF_NAME - download cpaint.hh3 below."
+            --notes "Automated build of $GITHUB_REF_NAME - download pixelstudio.hh3 below."

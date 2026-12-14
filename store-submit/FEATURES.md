@@ -14,4 +14,4 @@ This file is a short feature checklist kept for review.
 - Save/load .cpc projects, BMP import (1/4/8/16/24/32 bpp, palettes, any size), 24-bit BMP export
 - Status box plus full-screen menu with layer thumbnails and battery gauge
 
-Requirements: CASIO ClassPad II (fx-CP400), HollyHock-3, `cpaint.hh3` in the storage root.
+Requirements: CASIO ClassPad II (fx-CP400), HollyHock-3, `pixelstudio.hh3` in the storage root.

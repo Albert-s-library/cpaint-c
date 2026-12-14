@@ -369,7 +369,7 @@ PixelStudio is a powerful pixel art studio for the CASIO ClassPad II (fx-CP400),
 ### Requirements
 
 - CASIO ClassPad II (fx-CP400) running HollyHock-3
-- cpaint.hh3 in the root of the calculator storage, not in a subfolder
+- pixelstudio.hh3 in the root of the calculator storage, not in a subfolder
 - About 1 MB of free space for drawings and projects
 
 ### Credits
@@ -468,11 +468,11 @@ make hh3
 ### 直接下载 `.hh3`（不需要登录）
 
 - Release 页面：<https://github.com/Albert-s-library/cpaint-c/releases>
-- 直链：<https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3>
+- 直链：<https://github.com/Albert-s-library/cpaint-c/releases/latest/download/pixelstudio.hh3>
 
 > GitHub Actions 的 Artifact 即使仓库是 public 也要求登录才能下载；Release 附件是公开直链。
 
-把 `cpaint.hh3` 复制到计算器存储**根目录**（`\fls0\`），菜单 → System → HollyHock Launcher 运行。
+把 `pixelstudio.hh3` 复制到计算器存储**根目录**（`\fls0\`），菜单 → System → HollyHock Launcher 运行。
 
 ## 设备端文件 IO 的坑（已踩过）
 
