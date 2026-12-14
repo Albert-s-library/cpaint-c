@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build pixelstudio.hh3 inside the official toolchain container.
+# Build cpaint.hh3 inside the official toolchain container.
 #
 # Works in a GitHub Codespace (Docker is available there) and on any machine
 # with Docker; no compiler or SDK installation needed.
@@ -20,8 +20,8 @@ docker run --rm \
     -v "$(pwd)":/work -w /work \
     "$IMAGE" make hh3
 
-ls -l build/hh3/pixelstudio.hh3
+ls -l build/hh3/cpaint.hh3
 echo
-echo "done: build/hh3/pixelstudio.hh3"
+echo "done: build/hh3/cpaint.hh3"
 echo "copy it to the root folder of the calculator, then"
 echo "Menu -> System -> Hollyhock Launcher"

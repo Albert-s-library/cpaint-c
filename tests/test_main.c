@@ -1,4 +1,4 @@
-/* test_main.c - host-side scenarios for PixelStudio.
+/* test_main.c - host-side scenarios for CPaint-C.
  *
  * Drives the application through synthetic key/touch events, checks the
  * canvas state, and writes screenshots into tests/out/ (BMP files).
@@ -249,7 +249,7 @@ int main(void)
     int i;
 
     host_set_dir("tests/out");
-    host_remove("pixelstudio.cfg");
+    host_remove("cpaint.cfg");
     host_remove("test.cpc");
     host_remove("test.bmp");
     host_remove("abc.cpc");
@@ -654,7 +654,7 @@ int main(void)
         stroke(&app, 100, 100, 100, 100);
         key(&app, K_7);
         CHECK(app.screen == SCREEN_FILE, "file: 7 opens SAVE");
-        CHECK(strcmp(app.fname, "pixelstudio.cpc") == 0, "file: default name");
+        CHECK(strcmp(app.fname, "cpaint.cpc") == 0, "file: default name");
         shot(&app, "08_file.bmp");
         tap(&app, 16, 100);                      /* QWERTY 'q' */
         CHECK(strcmp(app.fname, "q") == 0, "file: first key replaces the name");

@@ -3,8 +3,8 @@ slug: pixelstudio
 name: pixelstudio
 author: SaphriNeko
 description: A powerful pixel art studio for the CASIO ClassPad II (fx-CP400): two alpha layers, smooth brushes, shapes, Bezier pen, selection, zoom and BMP import/export.
-downloadUrl: https://github.com/Albert-s-library/pixelstudio/releases/latest/download/pixelstudio.hh3
-detailsUrl: https://github.com/Albert-s-library/pixelstudio
+downloadUrl: https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3
+detailsUrl: https://github.com/Albert-s-library/cpaint-c
 format: .hh3
 image: /store/images/cover/PixelStudio.png
 position: center
@@ -55,7 +55,7 @@ longDescription: |
   ## Requirements
 
   - CASIO ClassPad II (fx-CP400) running HollyHock-3
-  - pixelstudio.hh3 in the root of the calculator storage, not in a subfolder
+  - cpaint.hh3 in the root of the calculator storage, not in a subfolder
   - About 1 MB of free space for drawings and projects
 
   ## Credits

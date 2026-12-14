@@ -3,8 +3,8 @@
  *
  *   gcc -std=c11 -O2 -Isrc -Iplatform -Iplatform/host \
  *       src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c \
- *       platform/host/plat_host.c tests/demo_shots.c -o build/pixelstudio_demo_shots.exe
- *   ./build/pixelstudio_demo_shots.exe
+ *       platform/host/plat_host.c tests/demo_shots.c -o build/demo_shots.exe
+ *   ./build/demo_shots.exe
  *   python tools/bmp2png.py --docs        # BMP -> PNG, copy the docs/store set
  *
  * The pictures are written to tests/out/ as BMP (320x528, native size).
@@ -107,7 +107,7 @@ int main(void)
     cp_app a;
 
     host_set_dir("tests/out");
-    host_remove("pixelstudio.cfg");        /* always start from the defaults */
+    host_remove("cpaint.cfg");        /* always start from the defaults */
     host_set_battery_cv(574);         /* a plausible fresh-cell reading  */
     if (app_init(&a) != 0)
         return 1;

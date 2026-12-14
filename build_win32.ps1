@@ -1,4 +1,4 @@
-# Build the PC preview (Win32 window) of PixelStudio.
+# Build the PC preview (Win32 window) of CPaint-C.
 #   .\build_win32.ps1            just build
 #   .\build_win32.ps1 -Launch    build and start the window
 param([switch]$Launch)
@@ -20,14 +20,14 @@ $gccArgs = @(
     "-I", (Join-Path $here "src"),
     "-I", (Join-Path $here "platform"),
     "-I", (Join-Path $here "platform\win32")
-) + $srcs + @("-o", (Join-Path $here "build\pixelstudio_win.exe"), "-lgdi32", "-luser32")
+) + $srcs + @("-o", (Join-Path $here "build\cpaint_win.exe"), "-lgdi32", "-luser32")
 
 Write-Host "gcc:" $gcc
 & $gcc @gccArgs
 if ($LASTEXITCODE -ne 0) { Write-Host "build failed"; exit $LASTEXITCODE }
-Write-Host "ok -> build\pixelstudio_win.exe"
+Write-Host "ok -> build\cpaint_win.exe"
 
 if ($Launch) {
-    Start-Process (Join-Path $here "build\pixelstudio_win.exe") -WorkingDirectory (Join-Path $here "build")
+    Start-Process (Join-Path $here "build\cpaint_win.exe") -WorkingDirectory (Join-Path $here "build")
     Write-Host "launched (files are written next to the exe)"
 }

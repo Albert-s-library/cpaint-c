@@ -4,9 +4,9 @@
 #include "app.h"
 
 /* all names are plain file names, the platform adds the storage prefix */
-#define CPC_CONFIG_FILE "pixelstudio.cfg"
-#define CPC_PROJECT_FILE "pixelstudio.cpc"
-#define CPC_BMP_FILE "pixelstudio.bmp"
+#define CPC_CONFIG_FILE "cpaint.cfg"
+#define CPC_PROJECT_FILE "cpaint.cpc"
+#define CPC_BMP_FILE "cpaint.bmp"
 
 int app_save_config(cp_app *a);
 int app_load_config(cp_app *a);

@@ -1,4 +1,4 @@
-# PixelStudio — ClassPad II 像素画板（C 版）
+# CPaint-C — ClassPad II 像素画板（C 版）
 
 <!--
   给以后的 AI 助手：README 里的“PixelStudio 商店简介”一节和 store-submit/apps/pixelstudio.yml
@@ -147,7 +147,7 @@
 |  [CLEAR] [MERGE] [SWITCH]            |
 |  1-6 PENCIL ERASER FILL ...          |
 |  ...按键说明...                       |
-|  PIXELSTUDIO 2.0.0                   |
+|  CP PAINT-C 1.5                      |
 |  TAP THE BOX IN THE CANVAS ...       |
 |  [            EXIT            ]      |
 +--------------------------------------+
@@ -255,7 +255,7 @@ PC 预览：`R` = 重做，`` ` `` 或 `\` = `^`，`]` = `=`，Esc = CLEAR。
 
 ![文件名对话框](docs/08_file.png)
 
-- 默认名 `pixelstudio.cpc` / `pixelstudio.bmp`，开始打字时第一个字符会替换默认名
+- 默认名 `cpaint.cpc` / `cpaint.bmp`，开始打字时第一个字符会替换默认名
 - `DEL` 删一个字，`CANCEL` 取消
 - 读取时按扩展名分流：`.bmp` 当图片导入当前图层，其他当 `.cpc` 工程
 
@@ -263,9 +263,9 @@ PC 预览：`R` = 重做，`` ` `` 或 `\` = `^`，`]` = `=`，Esc = CLEAR。
 
 | 文件 | 内容 |
 |---|---|
-| `pixelstudio.cpc` | 头 `CPC0` + 1 字节版本 + 层数 + 宽高，然后 2 层，每层 `160×240` 的 RGB565 + 1 字节 alpha，固定 230410 字节 |
-| `pixelstudio.bmp` | 标准 24 位 BMP，160×240，自底向上，行 4 字节对齐 |
-| `pixelstudio.cfg` | `CPC3` + 当前格 + 编辑格 + 16 格颜色/alpha，共 56 字节。**只存颜色**，缩放/画笔/图层每次启动都回到初始值 |
+| `cpaint.cpc` | 头 `CPC0` + 1 字节版本 + 层数 + 宽高，然后 2 层，每层 `160×240` 的 RGB565 + 1 字节 alpha，固定 230410 字节 |
+| `cpaint.bmp` | 标准 24 位 BMP，160×240，自底向上，行 4 字节对齐 |
+| `cpaint.cfg` | `CPC3` + 当前格 + 编辑格 + 16 格颜色/alpha，共 56 字节。**只存颜色**，缩放/画笔/图层每次启动都回到初始值 |
 
 **BMP 导入**支持（比上一版宽得多）：
 
@@ -369,7 +369,7 @@ PixelStudio is a powerful pixel art studio for the CASIO ClassPad II (fx-CP400),
 ### Requirements
 
 - CASIO ClassPad II (fx-CP400) running HollyHock-3
-- pixelstudio.hh3 in the root of the calculator storage, not in a subfolder
+- cpaint.hh3 in the root of the calculator storage, not in a subfolder
 - About 1 MB of free space for drawings and projects
 
 ### Credits
@@ -381,7 +381,7 @@ Inspired by CPaint by Phoebe (PythonExtra). Built with the HollyHock-3 SDK and t
 ## 目录
 
 ```
-pixelstudio/
+cpaint-c/
 ├─ src/
 │  ├─ cp.h          配置、事件/键位枚举、电量折算区间
 │  ├─ core.c/h      alpha 画布、合成、撤销栈（含层状态）、调色板、填充
@@ -408,14 +408,14 @@ pixelstudio/
 
 | 平台层 | 产物 | 用途 |
 |---|---|---|
-| `platform/hh3/` | `build/hh3/pixelstudio.hh3` | **计算器**上运行 |
-| `platform/win32/` | `build/pixelstudio_win.exe` | **PC 窗口预览**（鼠标 = 触摸屏） |
-| `platform/host/` | `build/pixelstudio_tests.exe` | 自动测试（注入事件 + BMP 截图） |
+| `platform/hh3/` | `build/hh3/cpaint.hh3` | **计算器**上运行 |
+| `platform/win32/` | `build/cpaint_win.exe` | **PC 窗口预览**（鼠标 = 触摸屏） |
+| `platform/host/` | `build/cpaint_tests.exe` | 自动测试（注入事件 + BMP 截图） |
 
 ### 1) PC 窗口版
 
 ```powershell
-cd projects\pixelstudio
+cd projects\cpaint-c
 powershell -ExecutionPolicy Bypass -File build_win32.ps1 -Launch
 ```
 
@@ -441,9 +441,9 @@ powershell -ExecutionPolicy Bypass -File build_win32.ps1 -Launch
 
 ```powershell
 gcc -std=c11 -O2 -Isrc -Iplatform -Iplatform/host `
-    src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c src/shape.c `
-    platform/host/plat_host.c tests/demo_shots.c -o build/pixelstudio_demo_shots.exe
-.\build\pixelstudio_demo_shots.exe
+    src/core.c src/ui.c src/app.c src/fileio.c src/color.c src/sfmt.c `
+    platform/host/plat_host.c tests/demo_shots.c -o build/demo_shots.exe
+.\build\demo_shots.exe
 python tools/bmp2png.py --docs        # BMP -> PNG，并复制到 docs/ 和 store-submit/
 ```
 
@@ -456,23 +456,23 @@ python tools/bmp2png.py --docs        # BMP -> PNG，并复制到 docs/ 和 stor
 docker pull ghcr.io/classpaddev/hollyhock-3:v2.2.2
 # 容器里直接（镜像自带 /sdk）：
 make hh3
-# -> build/hh3/pixelstudio.hh3
+# -> build/hh3/cpaint.hh3
 ```
 
 > 注意：HH3 SDK 的头文件是 C++ 的（例如 `sdk/os/file.h` 里有 `#include <cstdint>`），
 > 所以 `make hh3` 用 `g++ -x c++ -std=c++20` 编译这些 `.c` 文件，用 `sh4a_nofpueb-elf-g++` 链接。
 
-**在线编译好的版本**：<https://github.com/Albert-s-library/pixelstudio>
-（Actions → `build` → 最新 run → Artifacts → `pixelstudio-hh3`）
+**在线编译好的版本**：<https://github.com/Albert-s-library/cpaint-c>
+（Actions → `build` → 最新 run → Artifacts → `cpaint-hh3`）
 
 ### 直接下载 `.hh3`（不需要登录）
 
-- Release 页面：<https://github.com/Albert-s-library/pixelstudio/releases>
-- 直链：<https://github.com/Albert-s-library/pixelstudio/releases/latest/download/pixelstudio.hh3>
+- Release 页面：<https://github.com/Albert-s-library/cpaint-c/releases>
+- 直链：<https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3>
 
 > GitHub Actions 的 Artifact 即使仓库是 public 也要求登录才能下载；Release 附件是公开直链。
 
-把 `pixelstudio.hh3` 复制到计算器存储**根目录**（`\fls0\`），菜单 → System → HollyHock Launcher 运行。
+把 `cpaint.hh3` 复制到计算器存储**根目录**（`\fls0\`），菜单 → System → HollyHock Launcher 运行。
 
 ## 设备端文件 IO 的坑（已踩过）
 

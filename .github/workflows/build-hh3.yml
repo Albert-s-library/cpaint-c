@@ -25,16 +25,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Pull toolchain image
         run: docker pull ghcr.io/classpaddev/hollyhock-3:v2.2.2
-      - name: Build pixelstudio.hh3
+      - name: Build cpaint.hh3
         run: |
           docker run --rm -v "$PWD":/work -w /work \
             ghcr.io/classpaddev/hollyhock-3:v2.2.2 make hh3
       - name: Verify output
         run: |
-          ls -l build/hh3/pixelstudio.hh3
+          ls -l build/hh3/cpaint.hh3
           python3 - <<'PY'
           import struct, sys
-          d = open('build/hh3/pixelstudio.hh3', 'rb').read()
+          d = open('build/hh3/cpaint.hh3', 'rb').read()
           phoff = struct.unpack_from('>I', d, 0x1c)[0]
           phentsize, phnum = struct.unpack_from('>HH', d, 0x2a)
           base = None
@@ -62,15 +62,15 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pixelstudio-hh3
-          path: build/hh3/pixelstudio.hh3
+          name: cpaint-hh3
+          path: build/hh3/cpaint.hh3
           if-no-files-found: error
       - name: Publish release asset (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/hh3/pixelstudio.hh3 \
+          gh release create "$GITHUB_REF_NAME" build/hh3/cpaint.hh3 \
             --repo "$GITHUB_REPOSITORY" \
             --title "PixelStudio $GITHUB_REF_NAME" \
-            --notes "Automated build of $GITHUB_REF_NAME - download pixelstudio.hh3 below."
+            --notes "Automated build of $GITHUB_REF_NAME - download cpaint.hh3 below."

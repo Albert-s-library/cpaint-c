@@ -465,7 +465,7 @@ int plat_win_setup(HINSTANCE inst, int show);
 
 int plat_win_setup(HINSTANCE inst, int show)
 {
-    static const char cls[] = "PixelStudioWindow";
+    static const char cls[] = "CPaintCWindow";
     WNDCLASSA wc;
     RECT r;
     char path[MAX_PATH];
@@ -494,7 +494,7 @@ int plat_win_setup(HINSTANCE inst, int show)
     r.bottom = SCREEN_H * g_scale;
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX, FALSE);
 
-    g_hwnd = CreateWindowA(cls, "PixelStudio  (LMB = touch, keys = calculator)",
+    g_hwnd = CreateWindowA(cls, "CPaint-C  (LMB = touch, keys = calculator)",
                            WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
                            CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top,
