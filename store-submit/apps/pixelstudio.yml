@@ -1,0 +1,63 @@
+id: 46
+slug: pixelstudio
+name: pixelstudio
+author: SaphriNeko
+description: A powerful pixel art studio for the CASIO ClassPad II (fx-CP400): two alpha layers, smooth brushes, shapes, Bezier pen, selection, zoom and BMP import/export.
+downloadUrl: https://github.com/Albert-s-library/cpaint-c/releases/latest/download/cpaint.hh3
+detailsUrl: https://github.com/Albert-s-library/cpaint-c
+format: .hh3
+image: /store/images/cover/PixelStudio.png
+position: center
+screenshots:
+  - /store/images/pixelstudio/draw.png
+  - /store/images/pixelstudio/menu.png
+  - /store/images/pixelstudio/select.png
+  - /store/images/pixelstudio/color.png
+  - /store/images/pixelstudio/brush.png
+  - /store/images/pixelstudio/file.png
+  - /store/images/pixelstudio/zoom.png
+  - /store/images/pixelstudio/shape.png
+tags:
+  - Graphics
+  - Utility
+longDescription: |
+  PixelStudio is a powerful pixel art studio for the CASIO ClassPad II (fx-CP400), written in C against the HollyHock-3 SDK. It is built around a 160 x 240 canvas shown at 2x or more, with an 8-bit alpha layer model and drawing code tuned for the 100 MHz SH7305.
+
+  ## Features
+
+  - **Two alpha layers**: 8-bit alpha per pixel, so semi-transparent brushwork on one layer reveals the other. Hide, show, clear, merge or swap the layers; erasing the paper layer restores white paper.
+  - **Brush engine**: size 1-16, spacing, opacity ceiling and flow. Transparent colour and opacity 0 erase.
+  - **Pixel-art helpers**: optional selective anti-aliasing on brush edges and two dithering modes, including an 8 x 8 four-level pattern.
+  - **Smooth strokes**: fast stylus movement is joined with quadratic curves, and queued samples are never dropped.
+  - **Shapes and pen**: line, square, circle, rectangle and ellipse, plus a Bezier pen with draggable handles and editable anchor points. Every shape is one undo step.
+  - **Selection**: move, copy, cut, delete and paste, with pasted content offset and already selected for dragging.
+  - **Zoom**: 2x, 3x, 4x, 6x, 8x and 16x, with a pixel grid from 6x, centred on the on-screen cursor.
+  - **Undo / redo**: 8 steps stored as dirty rectangles. Layer merge, layer swap and whole shapes each undo as a single step.
+  - **Files**: save and load .cpc projects, import BMP at 1/4/8/16/24/32 bpp with palettes at any size, and export 24-bit BMP. Saving shows a progress box that closes itself when the write finishes.
+  - **Status box and menu**: active layer, zoom, brush size, opacity, undo/redo counters, layer thumbnails and a battery gauge that is read each time the menu opens.
+
+  ## Controls
+
+  | Key | Action |
+  | --- | --- |
+  | 1 - 6 | Pencil, eraser, fill, colour picker, selection, pan |
+  | + / - | Brush size |
+  | EXE | Cycle zoom |
+  | Arrow keys | Pan |
+  | = | Choose the active layer |
+  | x | Show or hide the active layer |
+  | z / ^ | Undo / redo |
+  | 7 / 8 / 9 | Save, load, export BMP |
+  | 0 or CLEAR | Open the menu (layers, merge, swap, power, battery) |
+
+  On-screen buttons in the bottom bar provide the same tools and the shape picker.
+
+  ## Requirements
+
+  - CASIO ClassPad II (fx-CP400) running HollyHock-3
+  - cpaint.hh3 in the root of the calculator storage, not in a subfolder
+  - About 1 MB of free space for drawings and projects
+
+  ## Credits
+
+  Inspired by CPaint by Phoebe (PythonExtra). Built with the HollyHock-3 SDK and the ClassPad.Dev documentation.

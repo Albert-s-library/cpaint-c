@@ -39,10 +39,10 @@ extern "C" void calcExit(void)
     g_vram_bak = NULL;
 }
 
-APP_NAME("CPaint-C")
-APP_DESCRIPTION("Pixel painter: 2 alpha layers, undo/redo, selection, zoom")
-APP_AUTHOR("classpad workspace")
-APP_VERSION("1.5.0")
+APP_NAME("pixelstudio")
+APP_DESCRIPTION("powerful pixel art studio")
+APP_AUTHOR("SaphriNeko")
+APP_VERSION("2.0.0")
 
 int main(void)
 {

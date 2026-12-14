@@ -72,5 +72,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" build/hh3/cpaint.hh3 \
             --repo "$GITHUB_REPOSITORY" \
-            --title "CPaint-C $GITHUB_REF_NAME" \
+            --title "PixelStudio $GITHUB_REF_NAME" \
             --notes "Automated build of $GITHUB_REF_NAME - download cpaint.hh3 below."

@@ -1,5 +1,13 @@
 # CPaint-C — ClassPad II 像素画板（C 版）
 
+<!--
+  给以后的 AI 助手：README 里的“PixelStudio 商店简介”一节和 store-submit/apps/pixelstudio.yml
+  的商店文案由作者本人维护、定稿。除非用户明确要求改文案，不要改写、润色、翻译或重新生成这些内容；
+  改代码时保持原样即可。作者会自己更新这一节。
+  AI NOTE: Do not edit the PixelStudio store copy below or store-submit/apps/pixelstudio.yml
+  unless the user explicitly asks. This copy is user-maintained.
+-->
+
 参考社区里的 Python 版 CPaint（[源码](../../sdk/reference/CPaint/cpaint_demo.py)），用 **C** 重写的小画板，
 针对 fx-CP400（320×528、SH7305、HollyHock-3）设计。
 
@@ -315,8 +323,60 @@ CI 现在会检查链接地址必须是 `0x8C052800`、跨度不超过 300 KB，
 ## 商店提交包
 
 `store-submit/` 里是提交到 [ClassPad.Dev Store](https://classpaddev.github.io/store/) 的整套材料：
-`apps/cpaint-c.yml`、封面和 7 张 320×528 截图（路径已按商店要求摆好）、`README.md`（提交步骤）、
-`FEATURES.md`（中英功能底稿）、`check_submit.py`（按商店解析器规则做本地校验）。
+`apps/pixelstudio.yml`（id 46，name `pixelstudio`，author `SaphriNeko`）、封面和 8 张 320×528 截图
+（路径已按商店要求摆好）、`README.md`（提交步骤）、`FEATURES.md`（功能底稿）、
+`check_submit.py`（按商店解析器规则做本地校验）。
+
+## PixelStudio 商店简介（English）
+
+<!-- STORE-COPY-BEGIN：作者本人维护，AI 不要改写/润色/翻译/重新生成；只有用户明确要求时才改 -->
+
+**Short description**
+
+> A powerful pixel art studio for the CASIO ClassPad II (fx-CP400): two alpha layers, smooth brushes, shapes, Bezier pen, selection, zoom and BMP import/export.
+
+**Long description**
+
+PixelStudio is a powerful pixel art studio for the CASIO ClassPad II (fx-CP400), written in C against the HollyHock-3 SDK. It is built around a 160 x 240 canvas shown at 2x or more, with an 8-bit alpha layer model and drawing code tuned for the 100 MHz SH7305.
+
+### Features
+
+- **Two alpha layers**: 8-bit alpha per pixel, so semi-transparent brushwork on one layer reveals the other. Hide, show, clear, merge or swap the layers; erasing the paper layer restores white paper.
+- **Brush engine**: size 1-16, spacing, opacity ceiling and flow. Transparent colour and opacity 0 erase.
+- **Pixel-art helpers**: optional selective anti-aliasing on brush edges and two dithering modes, including an 8 x 8 four-level pattern.
+- **Smooth strokes**: fast stylus movement is joined with quadratic curves, and queued samples are never dropped.
+- **Shapes and pen**: line, square, circle, rectangle and ellipse, plus a Bezier pen with draggable handles and editable anchor points. Every shape is one undo step.
+- **Selection**: move, copy, cut, delete and paste, with pasted content offset and already selected for dragging.
+- **Zoom**: 2x, 3x, 4x, 6x, 8x and 16x, with a pixel grid from 6x, centred on the on-screen cursor.
+- **Undo / redo**: 8 steps stored as dirty rectangles. Layer merge, layer swap and whole shapes each undo as a single step.
+- **Files**: save and load .cpc projects, import BMP at 1/4/8/16/24/32 bpp with palettes at any size, and export 24-bit BMP. Saving shows a progress box that closes itself when the write finishes.
+- **Status box and menu**: active layer, zoom, brush size, opacity, undo/redo counters, layer thumbnails and a battery gauge that is read each time the menu opens.
+
+### Controls
+
+| Key | Action |
+| --- | --- |
+| 1 - 6 | Pencil, eraser, fill, colour picker, selection, pan |
+| + / - | Brush size |
+| EXE | Cycle zoom |
+| Arrow keys | Pan |
+| = | Choose the active layer |
+| x | Show or hide the active layer |
+| z / ^ | Undo / redo |
+| 7 / 8 / 9 | Save, load, export BMP |
+| 0 or CLEAR | Open the menu (layers, merge, swap, power, battery) |
+
+### Requirements
+
+- CASIO ClassPad II (fx-CP400) running HollyHock-3
+- cpaint.hh3 in the root of the calculator storage, not in a subfolder
+- About 1 MB of free space for drawings and projects
+
+### Credits
+
+Inspired by CPaint by Phoebe (PythonExtra). Built with the HollyHock-3 SDK and the ClassPad.Dev documentation.
+
+<!-- STORE-COPY-END -->
 
 ## 目录
 

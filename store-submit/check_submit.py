@@ -14,7 +14,7 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-YAML = os.path.join(HERE, "apps", "cpaint-c.yml")
+YAML = os.path.join(HERE, "apps", "pixelstudio.yml")
 
 REQUIRED = ["id", "slug", "name", "author", "description",
             "downloadUrl", "format", "image", "tags"]

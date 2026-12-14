@@ -847,7 +847,7 @@ static void ui_render_menu(cp_app *a)
 
     /* the small print lives above EXIT: below it there is no room left (the
      * last line used to run off the bottom edge of the screen) */
-    ui_text5(fb, 10, MN_EXIT_Y - 32, "CP PAINT-C 1.5", UI_DIM, 1);
+    ui_text5(fb, 10, MN_EXIT_Y - 32, "PIXELSTUDIO 2.0.0", UI_DIM, 1);
     ui_text5(fb, 10, MN_EXIT_Y - 18, "TAP THE BOX IN THE CANVAS CORNER ANY TIME",
              UI_DIM, 1);
     panel_button(fb, 8, MN_EXIT_Y, SCREEN_W - 16, MN_EXIT_H, "EXIT", 0xA000, UI_FG);
