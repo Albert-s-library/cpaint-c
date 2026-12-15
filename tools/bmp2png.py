@@ -22,7 +22,7 @@ OUT = ROOT / "tests" / "out"
 DOCS = ROOT / "docs"
 STORE = ROOT / "store-submit" / "static" / "images"
 
-# store screenshots: tests/out/<bmp> -> static/images/cpaint-c/<png>
+# store screenshots: tests/out/<bmp> -> static/images/pixelstudio/<png>
 STORE_SET = {
     "store_draw": "draw",
     "store_menu": "menu",
@@ -33,7 +33,7 @@ STORE_SET = {
     "store_zoom": "zoom",
     "store_shape": "shape",
 }
-COVER = "CPaintC"
+COVER = "PixelStudio"
 
 # screenshots that are test scratch, never docs material
 DOCS_SKIP = {"test"}
@@ -89,10 +89,10 @@ def main(argv):
         if not src.exists():
             print("  missing", src.name)
             continue
-        target = STORE / "cpaint-c" / (dst_name + ".png")
+        target = STORE / "pixelstudio" / (dst_name + ".png")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
-        print("  store-submit/static/images/cpaint-c/%s.png" % dst_name)
+        print("  store-submit/static/images/pixelstudio/%s.png" % dst_name)
 
     cover_src = OUT / "store_draw.png"
     if cover_src.exists():
