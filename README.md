@@ -1,4 +1,4 @@
-#  — ClassPad II 像素画板（C 版）
+# PixelStudio  — ClassPad II 像素画板
 
 <!--
   给以后的 AI 助手：README 里的“PixelStudio 商店简介”一节和 store-submit/apps/pixelstudio.yml
