@@ -594,6 +594,18 @@ int main(void)
         CHECK(app.ce.r == 31 && app.ce.g == 0 && app.ce.b == 0,
               "color: RGB channels 0..31");
 
+        /* switching HSV/RGB must not move the colour (RGB is authoritative) */
+        tap(&app, 24, 40);                       /* R = 0  */
+        tap(&app, 34, 72);                       /* G = 1  */
+        tap(&app, 34, 104);                      /* B = 1  */
+        CHECK(app.ce.r == 0 && app.ce.g == 1 && app.ce.b == 1,
+              "color: drift setup rgb(0,1,1)");
+        tap(&app, 280, 16);                      /* RGB -> HSV */
+        tap(&app, 280, 16);                      /* HSV -> RGB */
+        tap(&app, 280, 16);                      /* RGB -> HSV */
+        CHECK(app.ce.r == 0 && app.ce.g == 1 && app.ce.b == 1,
+              "color: mode switches keep RGB fixed");
+
         /* the prepared swatches: index 2 is transparent */
         CHECK(ui_color_prep_at(8 + 2 * 36 + 4, 196 + 4) == 2,
               "color: transparent lives in the SELECT row");

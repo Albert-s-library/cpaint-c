@@ -389,10 +389,15 @@ static void color_set_from_x(cp_app *a, int bar, int x)
 static void color_toggle_mode(cp_app *a)
 {
     a->ce.mode = !a->ce.mode;
+    /*
+     * RGB (r,g,b) is the colour that gets stored; HSV is only a view of it.
+     * Converting the other way on every switch would round RGB -> HSV -> RGB
+     * through 5-bit channels and slowly move the colour, so only refresh the
+     * HSV bars when entering HSV mode.  ce_sync() keeps RGB current whenever
+     * HSV is actually edited.
+     */
     if (a->ce.mode == 0)
         ce_sync_from_rgb(a);
-    else
-        ce_sync_from_hsv(a);
 }
 
 static void color_screen_event(cp_app *a, const cp_event *ev)
