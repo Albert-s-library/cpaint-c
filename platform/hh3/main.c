@@ -42,7 +42,7 @@ extern "C" void calcExit(void)
 APP_NAME("pixelstudio")
 APP_DESCRIPTION("powerful pixel art studio")
 APP_AUTHOR("SaphriNeko")
-APP_VERSION("2.0.1")
+APP_VERSION("2.0.2")
 
 int main(void)
 {
