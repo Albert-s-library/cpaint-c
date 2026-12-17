@@ -50,7 +50,7 @@ int app_save_config(cp_app *a)
     buf[4] = 3;                        /* version */
     buf[5] = (uint8_t)a->pal.cur;
     buf[6] = (uint8_t)a->pal.edit;
-    buf[7] = 0;
+    buf[7] = (uint8_t)(a->ce.mode == 1 ? 1 : 0);   /* HSV / RGB picker view */
     for (i = 0; i < CP_SLOTS; i++) {
         put16(&buf[CFG_HEAD + i * 3], a->pal.slot[i].col);
         buf[CFG_HEAD + i * 3 + 2] = a->pal.slot[i].a;
@@ -71,6 +71,7 @@ int app_load_config(cp_app *a)
 
     a->pal.cur = (buf[5] < CP_COLOR_SLOTS) ? buf[5] : 0;
     a->pal.edit = (buf[6] >= PAL_FIXED && buf[6] < CP_COLOR_SLOTS) ? buf[6] : PAL_FIXED;
+    a->ce.mode = (buf[7] == 1) ? 1 : 0;
     for (i = 0; i < CP_SLOTS; i++) {
         a->pal.slot[i].col = get16(&buf[CFG_HEAD + i * 3]);
         a->pal.slot[i].a = buf[CFG_HEAD + i * 3 + 2];

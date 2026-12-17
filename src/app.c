@@ -282,7 +282,7 @@ int app_init(cp_app *a)
     a->bz_handle = 0;
     a->bat_cv = -1;                /* sampled the first time the menu opens */
 
-    app_load_config(a);            /* colours only, nothing else          */
+    app_load_config(a);            /* colours and the picker mode         */
     a->maps_dirty = 1;
     comp_mark(a, 0, 0, CP_W, CP_H);
     app_mark_full(a);
@@ -316,16 +316,6 @@ void app_dispose(cp_app *a)
 static void ce_sync_from_hsv(cp_app *a)
 {
     col_hsv_to_rgb555(a->ce.h, a->ce.s, a->ce.v, &a->ce.r, &a->ce.g, &a->ce.b);
-    /*
-     * White, grey and black have no hue (and black has no saturation), so
-     * several HSV values paint the same RGB colour.  Pick the same fixed
-     * default as RGB -> HSV: red.  Without this the HSV bars would keep a
-     * stale hue for an achromatic colour.
-     */
-    if (a->ce.r == a->ce.g && a->ce.g == a->ce.b) {
-        a->ce.h = 0;
-        a->ce.s = 0;
-    }
 }
 
 static void ce_sync_from_rgb(cp_app *a)
@@ -342,7 +332,6 @@ void app_color_open(cp_app *a)
     col_565_to_rgb555(col, &a->ce.r, &a->ce.g, &a->ce.b);
     col_rgb565_to_hsv(col, &a->ce.h, &a->ce.s, &a->ce.v);
     a->ce.a = c->a ? ALPHA_OPAQUE : 0;
-    a->ce.mode = 0;
     a->screen = SCREEN_COLOR;
     a->ce_drag = 0;
     app_mark_full(a);
@@ -400,14 +389,13 @@ static void color_toggle_mode(cp_app *a)
 {
     a->ce.mode = !a->ce.mode;
     /*
-     * RGB (r,g,b) is the colour that gets stored; HSV is only a view of it.
-     * Converting the other way on every switch would round RGB -> HSV -> RGB
-     * through 5-bit channels and slowly move the colour, so only refresh the
-     * HSV bars when entering HSV mode.  ce_sync() keeps RGB current whenever
-     * HSV is actually edited.
+     * Switching views must not convert either representation: RGB keeps the
+     * colour that gets stored and HSV keeps its own edited values (so taking
+     * V or S down to 0 and back does not wipe the hue).  ce_sync() only runs
+     * when the user actually edits a bar.  The preferred view is remembered
+     * in the config file and saved right away.
      */
-    if (a->ce.mode == 0)
-        ce_sync_from_rgb(a);
+    app_save_config(a);
 }
 
 static void color_screen_event(cp_app *a, const cp_event *ev)

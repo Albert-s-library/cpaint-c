@@ -579,6 +579,8 @@ int main(void)
 
     /* 11 - colour screen: bars, prepared swatches, my colours */
     {
+        int h_keep;
+
         app.screen = SCREEN_MAIN;
         app.pal.cur = 0;
         app.pal.edit = 2;
@@ -606,22 +608,44 @@ int main(void)
         CHECK(app.ce.r == 0 && app.ce.g == 1 && app.ce.b == 1,
               "color: mode switches keep RGB fixed");
 
-        /* white/grey/black have no hue: the fixed default is red */
+        /* HSV edits keep their own hue/saturation when V or S hits 0 */
         tap(&app, 168, 40);                      /* H around 127 */
         tap(&app, 311, 72);                      /* S = 255 */
         tap(&app, 311, 104);                     /* V = 255 */
+        h_keep = app.ce.h;
         CHECK(app.ce.h != 0 && app.ce.s == 255 && app.ce.v == 255,
-              "color: non-red setup before white");
-        tap(&app, 24, 72);                       /* S = 0 -> white */
-        CHECK(app.ce.r == app.ce.g && app.ce.g == app.ce.b &&
-                  app.ce.h == 0 && app.ce.s == 0,
-              "color: white defaults HSV hue to red");
-        tap(&app, 311, 72);                      /* S = 255 again */
-        tap(&app, 168, 40);                      /* H around 127 */
+              "color: non-red HSV setup");
         tap(&app, 24, 104);                      /* V = 0 -> black */
         CHECK(app.ce.r == 0 && app.ce.g == 0 && app.ce.b == 0 &&
-                  app.ce.h == 0 && app.ce.s == 0,
-              "color: black defaults HSV hue to red");
+                  app.ce.h == h_keep && app.ce.s == 255,
+              "color: V=0 keeps HSV hue and saturation");
+        tap(&app, 280, 16);                      /* HSV -> RGB */
+        tap(&app, 280, 16);                      /* RGB -> HSV */
+        CHECK(app.ce.h == h_keep && app.ce.s == 255,
+              "color: mode switches keep the HSV bars");
+        tap(&app, 311, 104);                     /* V = 255 again */
+        CHECK(app.ce.h == h_keep && app.ce.s == 255 &&
+                  (app.ce.r || app.ce.g || app.ce.b),
+              "color: V back up restores the HSV colour");
+        tap(&app, 24, 72);                       /* S = 0 -> white */
+        CHECK(app.ce.r == app.ce.g && app.ce.g == app.ce.b &&
+                  app.ce.h == h_keep && app.ce.s == 0,
+              "color: S=0 keeps HSV hue");
+        tap(&app, 311, 72);                      /* S = 255 again */
+        CHECK(app.ce.h == h_keep && app.ce.s == 255,
+              "color: S back up restores the HSV hue");
+
+        /* RGB white still converts to the fixed red hue */
+        tap(&app, 280, 16);                      /* HSV -> RGB */
+        tap(&app, 311, 40);                      /* R = 31 */
+        tap(&app, 311, 72);                      /* G = 31 */
+        tap(&app, 311, 104);                     /* B = 31 */
+        CHECK(app.ce.r == 31 && app.ce.g == 31 && app.ce.b == 31,
+              "color: RGB white set");
+        tap(&app, 280, 16);                      /* RGB -> HSV */
+        CHECK(app.ce.h == 0 && app.ce.s == 0 && app.ce.v == 255 &&
+                  app.ce.r == 31 && app.ce.g == 31 && app.ce.b == 31,
+              "color: white from RGB defaults hue to red");
 
         /* the prepared swatches: index 2 is transparent */
         CHECK(ui_color_prep_at(8 + 2 * 36 + 4, 196 + 4) == 2,
@@ -795,7 +819,7 @@ int main(void)
               "bmp import: missing file reports an error");
     }
 
-    /* 15 - the config only remembers colours */
+    /* 15 - the config remembers colours and the picker mode */
     {
         cp_app b;
 
@@ -805,6 +829,7 @@ int main(void)
         app.zoom = 8;
         app.size = 9;
         app.opacity = 33;
+        app.ce.mode = 1;
         CHECK(app_save_config(&app) == 0, "config: saved");
         app_dispose(&app);
         if (app_init(&b) != 0) {
@@ -816,6 +841,14 @@ int main(void)
         CHECK(b.zoom == 2, "config: zoom is NOT restored");
         CHECK(b.size == 1 && b.opacity == 100, "config: brush is NOT restored");
         CHECK(b.cv.active == 0, "config: layer 1 again");
+        CHECK(b.ce.mode == 1, "config: HSV/RGB picker mode restored");
+        app_color_open(&b);
+        CHECK(b.ce.mode == 1, "color: picker opens in the saved mode");
+        tap(&b, 280, 16);
+        CHECK(b.ce.mode == 0, "color: mode button toggles the saved mode");
+        b.ce.mode = 1;                       /* pretend the app did not save */
+        CHECK(app_load_config(&b) == 0 && b.ce.mode == 0,
+              "config: mode switch is saved immediately");
         app = b;
         app.screen = SCREEN_MAIN;
         app_invalidate_all(&app);
