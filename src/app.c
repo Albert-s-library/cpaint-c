@@ -316,6 +316,16 @@ void app_dispose(cp_app *a)
 static void ce_sync_from_hsv(cp_app *a)
 {
     col_hsv_to_rgb555(a->ce.h, a->ce.s, a->ce.v, &a->ce.r, &a->ce.g, &a->ce.b);
+    /*
+     * White, grey and black have no hue (and black has no saturation), so
+     * several HSV values paint the same RGB colour.  Pick the same fixed
+     * default as RGB -> HSV: red.  Without this the HSV bars would keep a
+     * stale hue for an achromatic colour.
+     */
+    if (a->ce.r == a->ce.g && a->ce.g == a->ce.b) {
+        a->ce.h = 0;
+        a->ce.s = 0;
+    }
 }
 
 static void ce_sync_from_rgb(cp_app *a)

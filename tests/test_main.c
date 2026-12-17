@@ -606,6 +606,23 @@ int main(void)
         CHECK(app.ce.r == 0 && app.ce.g == 1 && app.ce.b == 1,
               "color: mode switches keep RGB fixed");
 
+        /* white/grey/black have no hue: the fixed default is red */
+        tap(&app, 168, 40);                      /* H around 127 */
+        tap(&app, 311, 72);                      /* S = 255 */
+        tap(&app, 311, 104);                     /* V = 255 */
+        CHECK(app.ce.h != 0 && app.ce.s == 255 && app.ce.v == 255,
+              "color: non-red setup before white");
+        tap(&app, 24, 72);                       /* S = 0 -> white */
+        CHECK(app.ce.r == app.ce.g && app.ce.g == app.ce.b &&
+                  app.ce.h == 0 && app.ce.s == 0,
+              "color: white defaults HSV hue to red");
+        tap(&app, 311, 72);                      /* S = 255 again */
+        tap(&app, 168, 40);                      /* H around 127 */
+        tap(&app, 24, 104);                      /* V = 0 -> black */
+        CHECK(app.ce.r == 0 && app.ce.g == 0 && app.ce.b == 0 &&
+                  app.ce.h == 0 && app.ce.s == 0,
+              "color: black defaults HSV hue to red");
+
         /* the prepared swatches: index 2 is transparent */
         CHECK(ui_color_prep_at(8 + 2 * 36 + 4, 196 + 4) == 2,
               "color: transparent lives in the SELECT row");
