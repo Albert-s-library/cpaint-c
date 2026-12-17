@@ -31,11 +31,11 @@ store-submit/
 - 简介（`description`）：≤160 字符，已在 `apps/pixelstudio.yml` 中
 - 提交 PR 用的 GitHub 账号：`Albert-s-library`（fork 和 PR 作者是仓库账号，不要求和 `author` 字段同名）
 - 格式：`.hh3`
-- 版本号：**商店 YAML 没有 version 字段**。2.0.0 写在 `.hh3` 的元数据和 GitHub Release 的 tag 里，不要往 YAML 里加 `version:`。
+- 版本号：**商店 YAML 没有 version 字段**。2.0.1 写在 `.hh3` 的元数据和 GitHub Release 的 tag 里，不要往 YAML 里加 `version:`。
 
 ## 二、提交前必须确认
 
-`.hh3` 的最新 Release 必须是显示 **pixelstudio / SaphriNeko / 2.0.0** 的那份：
+`.hh3` 的最新 Release 必须是显示 **pixelstudio / SaphriNeko / 2.0.1** 的那份：
 
 ```powershell
 # 在浏览器打开确认：
@@ -45,10 +45,10 @@ store-submit/
 
 `downloadUrl` 用的是 `releases/latest/download/pixelstudio.hh3`，所以：
 
-- 新版本要发一个 **Release（例如 tag `v2.0.0`）**，附件名保持 `pixelstudio.hh3`；商店条目以后出新版不用再改。
+- 新版本要发一个 **Release（例如 tag `v2.0.1`）**，附件名保持 `pixelstudio.hh3`；商店条目以后出新版不用再改。
 - 如果 GitHub Actions 从源码重建：先把 `platform/hh3/main.c` 里的 `APP_NAME`、`APP_AUTHOR`、`APP_DESCRIPTION`、`APP_VERSION` 改成
-  `pixelstudio` / `SaphriNeko` / `powerful pixel art studio` / `2.0.0`，否则 CI 会构建出旧的 CPaint-C 1.5.0 元数据。
-- 如果直接上传已经改好元数据的 `.hh3`，发完 Release 后下载一次上面的 latest 直链核对，确认是 pixelstudio 2.0.0。
+  `pixelstudio` / `SaphriNeko` / `powerful pixel art studio` / `2.0.1`，否则 CI 会构建出旧的 CPaint-C 1.5.0 元数据。
+- 如果直接上传已经改好元数据的 `.hh3`，发完 Release 后下载一次上面的 latest 直链核对，确认是 pixelstudio 2.0.1。
 - 文件名如果从 `pixelstudio.hh3` 改成别的，YAML 的 `downloadUrl` 也要一起改。
 
 ## 三、提交步骤（约 5 分钟）
